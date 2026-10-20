@@ -1,0 +1,77 @@
+{
+  "orders": [
+    {
+      "id": "LP-2048",
+      "customer": "Olivia Martin",
+      "vendor": "Fresh & Fold Co.",
+      "rider": "Jordan Davis",
+      "service": "Wash & Fold",
+      "items": "8 items · 4.2 kg",
+      "total": 24.5,
+      "pickupWindow": "Today, 2:00–3:00 PM",
+      "address": "148 Willow Street",
+      "status": "picked_up",
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    },
+    {
+      "id": "LP-2047",
+      "customer": "Ethan Wilson",
+      "vendor": "Fresh & Fold Co.",
+      "rider": "Jordan Davis",
+      "service": "Wash & Iron",
+      "items": "5 items · 2.8 kg",
+      "total": 32,
+      "pickupWindow": "Today, 1:00–2:00 PM",
+      "address": "72 Garden Avenue",
+      "status": "confirmed",
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    },
+    {
+      "id": "LP-2046",
+      "customer": "Sophia Chen",
+      "vendor": "Fresh & Fold Co.",
+      "rider": "Jordan Davis",
+      "service": "Dry Cleaning",
+      "items": "3 garments",
+      "total": 42,
+      "pickupWindow": "Today, 4:00–5:00 PM",
+      "address": "21 Park Lane",
+      "status": "washing",
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    },
+    {
+      "id": "LP-2045",
+      "customer": "Noah Williams",
+      "vendor": "Fresh & Fold Co.",
+      "rider": "Jordan Davis",
+      "service": "Wash & Fold",
+      "items": "6 items · 3.1 kg",
+      "total": 18.75,
+      "pickupWindow": "Today, 12:00–1:00 PM",
+      "address": "72 Garden Avenue",
+      "status": "ready",
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    },
+    {
+      "id": "LP-2044",
+      "customer": "Ava Johnson",
+      "vendor": "Fresh & Fold Co.",
+      "rider": "Jordan Davis",
+      "service": "Wash & Fold",
+      "items": "10 items · 5.6 kg",
+      "total": 29,
+      "pickupWindow": "Picked up yesterday",
+      "address": "21 Park Lane",
+      "status": "delivered",
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    }
+  ],
+  "locations": [
+    {
+      "orderId": "LP-2048",
+      "latitude": 40.7206,
+      "longitude": -74.0084,
+      "updatedAt": "2026-10-16T19:32:10.971Z"
+    }
+  ]
+}
