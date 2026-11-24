@@ -3,10 +3,12 @@ import { AuthModule } from '../auth/auth.module';
 import { OrdersModule } from '../orders/orders.module';
 import { AdminController } from './admin.controller';
 import { AdminJwtGuard } from './admin-jwt.guard';
+import { AdminService } from './admin.service';
 
 @Module({
   imports: [AuthModule, OrdersModule],
   controllers: [AdminController],
-  providers: [AdminJwtGuard],
+  providers: [AdminJwtGuard, AdminService],
+  exports: [AdminService],
 })
 export class AdminModule {}

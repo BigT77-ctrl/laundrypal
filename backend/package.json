@@ -29,7 +29,9 @@
     "google-auth-library": "^11.3.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "twilio": "^5.13.1"
+    "twilio": "^5.13.1",
+    "nest-winston": "^1.9.4",
+    "winston": "^3.11.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",
@@ -40,6 +42,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
     "@types/supertest": "^7.0.0",
+    "@types/winston": "^2.4.4",
     "jest": "^30.0.0",
     "oxlint": "^1.58.0",
     "oxlint-tsgolint": "^7.0.2001",

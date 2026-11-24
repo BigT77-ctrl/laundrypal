@@ -24,9 +24,9 @@ interface AdminLoginRequest {
   password: string;
 }
 
-interface GoogleLoginRequest {
-  idToken: string;
-  app: string;
+interface DriverLoginRequest {
+  email: string;
+  password: string;
 }
 
 @Controller('auth')
@@ -43,7 +43,7 @@ export class AuthController {
 
   @Post('otp/verify')
   @HttpCode(200)
-  async verifyOtp(@Body() body: VerifyCodeRequest) {
+  async verifyOtp(@Body() body: VerifyCodeRequest): Promise<Record<string, any>> {
     const phoneNumber = this.authService.normalizePhoneNumber(body.phoneNumber);
     const code = this.authService.normalizeCode(body.code);
     const approved = await this.authService.verifyOtp(phoneNumber, code);
@@ -72,7 +72,7 @@ export class AuthController {
 
   @Post('register/verify')
   @HttpCode(201)
-  async registerCustomer(@Body() body: RegisterCustomerRequest) {
+  async registerCustomer(@Body() body: RegisterCustomerRequest): Promise<Record<string, any>> {
     const fullName = this.authService.normalizeCustomerName(body.fullName);
     const phoneNumber = this.authService.normalizePhoneNumber(body.phoneNumber);
     const code = this.authService.normalizeCode(body.code);
@@ -94,7 +94,7 @@ export class AuthController {
 
   @Post('login/verify')
   @HttpCode(200)
-  async loginCustomer(@Body() body: VerifyCodeRequest) {
+  async loginCustomer(@Body() body: VerifyCodeRequest): Promise<Record<string, any>> {
     const phoneNumber = this.authService.normalizePhoneNumber(body.phoneNumber);
     const code = this.authService.normalizeCode(body.code);
     const customer = await this.authService.signInCustomer(phoneNumber, code);
@@ -103,13 +103,19 @@ export class AuthController {
 
   @Post('admin/login')
   @HttpCode(200)
-  loginAdmin(@Body() body: AdminLoginRequest) {
+  loginAdmin(@Body() body: AdminLoginRequest): Record<string, any> {
     return this.authService.createAdminSession(body.email, body.password);
   }
 
-  @Post('google')
+  @Post('driver/login')
   @HttpCode(200)
-  signInWithGoogle(@Body() body: GoogleLoginRequest) {
-    return this.authService.createGoogleSession(body.idToken, body.app);
+  async loginDriver(@Body() body: DriverLoginRequest): Promise<Record<string, any>> {
+    return this.authService.createDriverSession(body.email, body.password);
+  }
+
+  @Post('driver/register')
+  @HttpCode(201)
+  async registerDriver(@Body() body: DriverLoginRequest): Promise<Record<string, any>> {
+    return this.authService.registerDriver(body.email, body.password);
   }
 }

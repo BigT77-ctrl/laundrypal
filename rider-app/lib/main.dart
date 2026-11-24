@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 void main() {
@@ -15,8 +16,47 @@ const _apiUrl = String.fromEnvironment(
   defaultValue: 'http://localhost:3000',
 );
 
-class LaundryPalRiderApp extends StatelessWidget {
+String _formatNgn(num amount) => 'NGN ${amount.toStringAsFixed(2)}';
+
+class LaundryPalRiderApp extends StatefulWidget {
   const LaundryPalRiderApp({super.key});
+
+  @override
+  State<LaundryPalRiderApp> createState() => _LaundryPalRiderAppState();
+}
+
+class _LaundryPalRiderAppState extends State<LaundryPalRiderApp> {
+  final _sessionStore = _DriverSessionStore();
+  _DriverSession? _session;
+  var _restoringSession = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    final session = await _sessionStore.read().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => null,
+    );
+    if (!mounted) return;
+    setState(() {
+      _session = session;
+      _restoringSession = false;
+    });
+  }
+
+  Future<void> _startSession(_DriverSession session) async {
+    await _sessionStore.save(session);
+    if (mounted) setState(() => _session = session);
+  }
+
+  Future<void> _endSession() async {
+    await _sessionStore.clear();
+    if (mounted) setState(() => _session = null);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +89,320 @@ class LaundryPalRiderApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const RiderHome(),
+      home: _restoringSession
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : _session == null
+          ? _DriverLoginScreen(onAuthenticated: _startSession)
+          : _RiderHome(session: _session!, onSignOut: _endSession),
+    );
+  }
+}
+
+class _DriverSession {
+  const _DriverSession({required this.email, required this.accessToken});
+
+  final String email;
+  final String accessToken;
+
+  factory _DriverSession.fromJson(Map<String, dynamic> json) {
+    return _DriverSession(
+      email: json['email'] as String,
+      accessToken: json['accessToken'] as String,
+    );
+  }
+
+  Map<String, String> toJson() => {'email': email, 'accessToken': accessToken};
+}
+
+class _DriverSessionStore {
+  static const _key = 'driver_session';
+  final _storage = const FlutterSecureStorage();
+
+  Future<_DriverSession?> read() async {
+    final serialized = await _storage.read(key: _key);
+    if (serialized == null) return null;
+    try {
+      return _DriverSession.fromJson(
+        jsonDecode(serialized) as Map<String, dynamic>,
+      );
+    } on FormatException {
+      await clear();
+      return null;
+    } on TypeError {
+      await clear();
+      return null;
+    }
+  }
+
+  Future<void> save(_DriverSession session) {
+    return _storage.write(key: _key, value: jsonEncode(session.toJson()));
+  }
+
+  Future<void> clear() => _storage.delete(key: _key);
+}
+
+class _DriverAuthenticationException implements Exception {
+  const _DriverAuthenticationException(this.message);
+
+  final String message;
+}
+
+class _DriverAuthenticationApi {
+  Future<_DriverSession> signIn({
+    required String email,
+    required String password,
+  }) => _authenticate(
+    '/auth/driver/login',
+    email: email,
+    password: password,
+    expectedStatusCode: 200,
+  );
+
+  Future<_DriverSession> register({
+    required String email,
+    required String password,
+  }) => _authenticate(
+    '/auth/driver/register',
+    email: email,
+    password: password,
+    expectedStatusCode: 201,
+  );
+
+  Future<_DriverSession> _authenticate(
+    String path, {
+    required String email,
+    required String password,
+    required int expectedStatusCode,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$_apiUrl$path'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email, 'password': password}),
+    );
+    final body = _decodeResponse(response);
+    if (response.statusCode != expectedStatusCode) {
+      throw _DriverAuthenticationException(
+        body['message'] as String? ?? 'Unable to complete this request.',
+      );
+    }
+    try {
+      return _DriverSession(
+        email: email.trim().toLowerCase(),
+        accessToken: body['accessToken'] as String,
+      );
+    } on TypeError {
+      throw const _DriverAuthenticationException(
+        'The server returned an incomplete session. Please try again.',
+      );
+    }
+  }
+
+  Map<String, dynamic> _decodeResponse(http.Response response) {
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on FormatException {
+      throw const _DriverAuthenticationException(
+        'The server returned an invalid response. Please try again.',
+      );
+    }
+  }
+}
+
+class _DriverLoginScreen extends StatefulWidget {
+  const _DriverLoginScreen({required this.onAuthenticated});
+
+  final Future<void> Function(_DriverSession session) onAuthenticated;
+
+  @override
+  State<_DriverLoginScreen> createState() => _DriverLoginScreenState();
+}
+
+class _DriverLoginScreenState extends State<_DriverLoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _api = _DriverAuthenticationApi();
+  var _submitting = false;
+  var _obscurePassword = true;
+  var _isRegistration = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _submitting = true);
+    try {
+      final session = _isRegistration
+          ? await _api.register(
+              email: _emailController.text,
+              password: _passwordController.text,
+            )
+          : await _api.signIn(
+              email: _emailController.text,
+              password: _passwordController.text,
+            );
+      await widget.onAuthenticated(session);
+    } on _DriverAuthenticationException catch (error) {
+      _showError(error.message);
+    } on http.ClientException {
+      _showError(
+        'Unable to reach LaundryPal. Check your connection and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _showError(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _isRegistration ? 'Create driver account' : 'Driver sign in';
+    final subtitle = _isRegistration
+        ? 'Create your account to manage assigned pickups and deliveries.'
+        : 'Sign in to manage your assigned pickups and deliveries.';
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const CircleAvatar(
+                      radius: 32,
+                      backgroundColor: _blue,
+                      child: Icon(
+                        Icons.local_shipping_outlined,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+                    ),
+                    const SizedBox(height: 32),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        color: _navy,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(color: Colors.black54),
+                    ),
+                    const SizedBox(height: 28),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('Sign in')),
+                        ButtonSegment(
+                          value: true,
+                          label: Text('Create account'),
+                        ),
+                      ],
+                      selected: {_isRegistration},
+                      onSelectionChanged: _submitting
+                          ? null
+                          : (selection) {
+                              setState(
+                                () => _isRegistration = selection.single,
+                              );
+                            },
+                    ),
+                    const SizedBox(height: 24),
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      decoration: const InputDecoration(
+                        labelText: 'Email address',
+                        prefixIcon: Icon(Icons.email_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (value) {
+                        if (value == null ||
+                            !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                .hasMatch(value.trim())) {
+                          return 'Enter a valid email address.';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _passwordController,
+                      obscureText: _obscurePassword,
+                      autofillHints: const [AutofillHints.password],
+                      onFieldSubmitted: (_) => _submit(),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () {
+                            setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            );
+                          },
+                        ),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.length < 8) {
+                          return 'Use at least 8 characters.';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton(
+                        onPressed: _submitting ? null : _submit,
+                        child: _submitting
+                            ? const SizedBox(
+                                height: 22,
+                                width: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                _isRegistration ? 'Create account' : 'Sign in',
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -118,14 +471,17 @@ class Delivery {
   }
 }
 
-class RiderHome extends StatefulWidget {
-  const RiderHome({super.key});
+class _RiderHome extends StatefulWidget {
+  const _RiderHome({required this.session, required this.onSignOut});
+
+  final _DriverSession session;
+  final Future<void> Function() onSignOut;
 
   @override
-  State<RiderHome> createState() => _RiderHomeState();
+  State<_RiderHome> createState() => _RiderHomeState();
 }
 
-class _RiderHomeState extends State<RiderHome> {
+class _RiderHomeState extends State<_RiderHome> {
   int _selectedTab = 0;
   bool _isOnline = true;
   List<Delivery> _deliveries = [
@@ -166,7 +522,10 @@ class _RiderHomeState extends State<RiderHome> {
 
   Future<void> _loadDeliveries() async {
     try {
-      final response = await http.get(Uri.parse('$_apiUrl/orders?role=rider'));
+      final response = await http.get(
+        Uri.parse('$_apiUrl/orders?role=rider'),
+        headers: {'Authorization': 'Bearer ${widget.session.accessToken}'},
+      );
       if (response.statusCode != 200) {
         throw FormatException(
           'Tasks are unavailable (${response.statusCode}).',
@@ -199,7 +558,10 @@ class _RiderHomeState extends State<RiderHome> {
     try {
       final response = await http.patch(
         Uri.parse('$_apiUrl/orders/${delivery.id}/status'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.session.accessToken}',
+        },
         body: jsonEncode({
           'status': next == DeliveryState.pickedUp ? 'picked_up' : 'delivered',
         }),
@@ -325,7 +687,7 @@ class _RiderHomeState extends State<RiderHome> {
             const SizedBox(width: 12),
             Expanded(
               child: _metricCard(
-                '\$19.25',
+                'NGN 19.25',
                 'Earnings',
                 Icons.payments_outlined,
               ),
@@ -497,7 +859,7 @@ class _RiderHomeState extends State<RiderHome> {
           Row(
             children: [
               Text(
-                '\$${delivery.fee.toStringAsFixed(2)}',
+                _formatNgn(delivery.fee),
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -575,7 +937,7 @@ class _RiderHomeState extends State<RiderHome> {
               Text('This week', style: TextStyle(color: Colors.white70)),
               SizedBox(height: 6),
               Text(
-                '\$184.50',
+                'NGN 184.50',
                 style: TextStyle(
                   fontSize: 34,
                   fontWeight: FontWeight.bold,
@@ -600,9 +962,9 @@ class _RiderHomeState extends State<RiderHome> {
           ),
         ),
         const SizedBox(height: 12),
-        _earningsRow('LP-2041', 'Delivered', '\$7.00'),
-        _earningsRow('LP-2039', 'Delivered', '\$5.75'),
-        _earningsRow('LP-2036', 'Delivered', '\$6.50'),
+        _earningsRow('LP-2041', 'Delivered', 'NGN 7.00'),
+        _earningsRow('LP-2039', 'Delivered', 'NGN 5.75'),
+        _earningsRow('LP-2036', 'Delivered', 'NGN 6.50'),
       ],
     );
   }
@@ -661,10 +1023,10 @@ class _RiderHomeState extends State<RiderHome> {
           ),
         ),
         const SizedBox(height: 12),
-        const Center(
+        Center(
           child: Text(
-            'Jordan Davis',
-            style: TextStyle(
+            widget.session.email,
+            style: const TextStyle(
               fontSize: 21,
               fontWeight: FontWeight.bold,
               color: _navy,
@@ -693,11 +1055,22 @@ class _RiderHomeState extends State<RiderHome> {
           'Settings',
           'Notifications and preferences',
         ),
+        _profileOption(
+          Icons.logout,
+          'Sign out',
+          'End this driver session',
+          onTap: widget.onSignOut,
+        ),
       ],
     );
   }
 
-  Widget _profileOption(IconData icon, String title, String subtitle) {
+  Widget _profileOption(
+    IconData icon,
+    String title,
+    String subtitle, {
+    VoidCallback? onTap,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -709,6 +1082,7 @@ class _RiderHomeState extends State<RiderHome> {
         title: Text(title),
         subtitle: Text(subtitle),
         trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
       ),
     );
   }

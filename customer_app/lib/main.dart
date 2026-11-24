@@ -15,7 +15,7 @@ const _blue = Color(0xFF1769FF);
 const _canvas = Color(0xFFF5F7FB);
 const _apiUrl = String.fromEnvironment(
   'API_URL',
-  defaultValue: 'http://localhost:3000',
+  defaultValue: 'http://10.0.2.2:3000',
 );
 
 class LaundryPalApp extends StatefulWidget {

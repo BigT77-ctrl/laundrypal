@@ -1,19 +1,33 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rider_app/main.dart';
 
 void main() {
-  testWidgets('rider dashboard renders', (WidgetTester tester) async {
-    await tester.pumpWidget(const LaundryPalRiderApp());
+  const secureStorageChannel = MethodChannel(
+    'plugins.it_nomads.com/flutter_secure_storage',
+  );
 
-    expect(find.text('Good afternoon, Jordan'), findsOneWidget);
-    expect(find.text('Next task'), findsOneWidget);
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secureStorageChannel, (call) async {
+          if (call.method == 'read') return null;
+          return null;
+        });
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secureStorageChannel, null);
+  });
+
+  testWidgets('driver sign-in is required before viewing tasks', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const LaundryPalRiderApp());
+    await tester.pump();
+
+    expect(find.text('Driver sign in'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
   });
 }
