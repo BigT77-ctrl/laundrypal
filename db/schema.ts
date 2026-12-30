@@ -16,11 +16,33 @@ export const customerSessions = pgTable("customer_sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const vendors = pgTable("vendors", {
+  id: serial().primaryKey(),
+  businessName: text("business_name").notNull(),
+  email: text().notNull().unique(),
+  passwordSalt: text("password_salt").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  // One of: pending, approved, blocked. Only approved vendors can sign in.
+  status: text().notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vendorSessions = pgTable("vendor_sessions", {
+  // SHA-256 of the access token, as in customer_sessions.
+  tokenHash: text("token_hash").primaryKey(),
+  vendorId: integer("vendor_id")
+    .notNull()
+    .references(() => vendors.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 export const orders = pgTable("orders", {
   id: text().primaryKey(),
   customerId: integer("customer_id")
     .notNull()
     .references(() => customers.id, { onDelete: "cascade" }),
+  // The laundry handling the order, once an admin has assigned one.
+  vendorId: integer("vendor_id").references(() => vendors.id, { onDelete: "set null" }),
   service: text().notNull(),
   // One of: new, confirmed, washing, ready, picked_up, delivered.
   status: text().notNull().default("new"),

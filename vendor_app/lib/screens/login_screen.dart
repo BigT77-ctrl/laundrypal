@@ -10,9 +10,11 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _businessNameController = TextEditingController();
   late TextEditingController _emailController;
   late TextEditingController _passwordController;
   bool _obscurePassword = true;
+  bool _isRegistering = false;
 
   @override
   void initState() {
@@ -23,33 +25,47 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _businessNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleLogin() async {
+  Future<void> _submit() async {
     final authService = context.read<AuthService>();
-    final success = await authService.loginWithEmailPassword(
-      _emailController.text,
-      _passwordController.text,
-      'vendor',
-    );
-
-    if (!mounted) return;
-
-    if (!success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(authService.error ?? 'Login failed')),
+    if (!_isRegistering) {
+      await authService.loginWithEmailPassword(
+        _emailController.text.trim(),
+        _passwordController.text,
       );
+      return;
     }
+
+    final created = await authService.registerVendor(
+      _businessNameController.text.trim(),
+      _emailController.text.trim(),
+      _passwordController.text,
+    );
+    if (!mounted || !created) return;
+    _passwordController.clear();
+    setState(() => _isRegistering = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Account created. You can sign in once LaundryPal has approved it.'),
+      ),
+    );
+  }
+
+  void _toggleMode() {
+    context.read<AuthService>().clearError();
+    setState(() => _isRegistering = !_isRegistering);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Vendor Login'),
+        title: Text(_isRegistering ? 'Create Vendor Account' : 'Vendor Login'),
         centerTitle: true,
       ),
       body: SingleChildScrollView(
@@ -72,6 +88,21 @@ class _LoginScreenState extends State<LoginScreen> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 32),
+                if (_isRegistering) ...[
+                  TextField(
+                    controller: _businessNameController,
+                    decoration: InputDecoration(
+                      labelText: 'Business name',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      prefixIcon: const Icon(Icons.store),
+                    ),
+                    textCapitalization: TextCapitalization.words,
+                    enabled: !authService.isLoading,
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 TextField(
                   controller: _emailController,
                   decoration: InputDecoration(
@@ -89,6 +120,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   controller: _passwordController,
                   decoration: InputDecoration(
                     labelText: 'Password',
+                    helperText: _isRegistering ? 'At least 8 characters' : null,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
@@ -119,21 +151,24 @@ class _LoginScreenState extends State<LoginScreen> {
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: authService.isLoading ? null : _handleLogin,
+                    onPressed: authService.isLoading ? null : _submit,
                     child: authService.isLoading
                       ? const SizedBox(
                           height: 24,
                           width: 24,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('Login'),
+                      : Text(_isRegistering ? 'Create account' : 'Login'),
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text(
-                  'Demo Credentials:\nemail@example.com / password',
-                  style: Theme.of(context).textTheme.bodySmall,
-                  textAlign: TextAlign.center,
+                TextButton(
+                  onPressed: authService.isLoading ? null : _toggleMode,
+                  child: Text(
+                    _isRegistering
+                        ? 'Already have an account? Log in'
+                        : 'New laundry? Create an account',
+                  ),
                 ),
               ],
             );

@@ -290,8 +290,38 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _summary = _loadSummary());
+    setState(() {
+      _summary = _loadSummary();
+    });
     await _summary;
+  }
+
+  Future<void> _update(String path, Map<String, dynamic> change) async {
+    String? problem;
+    try {
+      final response = await http.patch(
+        Uri.parse('$_apiUrl$path'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.accessToken}',
+        },
+        body: jsonEncode(change),
+      );
+      if (response.statusCode == 401) return await widget.onSignOut();
+      if (response.statusCode != 200) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        problem = body['message'] as String?;
+      }
+    } on Exception {
+      problem = 'Unable to save. Check your connection and try again.';
+    }
+    if (!mounted) return;
+    if (problem != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(problem)));
+    }
+    await _refresh();
   }
 
   @override
@@ -317,6 +347,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   return _DashboardContent(
                     summary: snapshot.data!,
                     onRefresh: _refresh,
+                    onUpdate: _update,
                     onSignOut: widget.onSignOut,
                   );
                 },
@@ -329,20 +360,27 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 }
 
+typedef _UpdateRecord =
+    Future<void> Function(String path, Map<String, dynamic> change);
+
 class _DashboardContent extends StatelessWidget {
   const _DashboardContent({
     required this.summary,
     required this.onRefresh,
+    required this.onUpdate,
     required this.onSignOut,
   });
 
   final Map<String, dynamic> summary;
   final Future<void> Function() onRefresh;
+  final _UpdateRecord onUpdate;
   final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
     final orders = (summary['orders'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    final vendors = (summary['vendors'] as List<dynamic>? ?? const [])
         .cast<Map<String, dynamic>>();
     final totalOrders = summary['totalOrders'] as num;
     final activeOrders = summary['activeOrders'] as num;
@@ -449,7 +487,9 @@ class _DashboardContent extends StatelessWidget {
                 },
               ),
               const SizedBox(height: 28),
-              _OrdersCard(orders: orders),
+              _OrdersCard(orders: orders, vendors: vendors, onUpdate: onUpdate),
+              const SizedBox(height: 28),
+              _VendorsCard(vendors: vendors, onUpdate: onUpdate),
             ],
           );
         },
@@ -1052,9 +1092,15 @@ class _QueueItem extends StatelessWidget {
 }
 
 class _OrdersCard extends StatelessWidget {
-  const _OrdersCard({required this.orders});
+  const _OrdersCard({
+    required this.orders,
+    required this.vendors,
+    required this.onUpdate,
+  });
 
   final List<Map<String, dynamic>> orders;
+  final List<Map<String, dynamic>> vendors;
+  final _UpdateRecord onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -1111,7 +1157,13 @@ class _OrdersCard extends StatelessWidget {
               ),
             )
           else
-            ...orders.map((order) => _OrderRow(order: order)),
+            ...orders.map(
+              (order) => _OrderRow(
+                order: order,
+                vendors: vendors,
+                onUpdate: onUpdate,
+              ),
+            ),
         ],
       ),
     );
@@ -1119,9 +1171,15 @@ class _OrdersCard extends StatelessWidget {
 }
 
 class _OrderRow extends StatelessWidget {
-  const _OrderRow({required this.order});
+  const _OrderRow({
+    required this.order,
+    required this.vendors,
+    required this.onUpdate,
+  });
 
   final Map<String, dynamic> order;
+  final List<Map<String, dynamic>> vendors;
+  final _UpdateRecord onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -1137,6 +1195,11 @@ class _OrderRow extends StatelessWidget {
           final customer = _CustomerDetails(order: order);
           final details = _OrderDetails(order: order);
           final state = _StatusChip(status: status);
+          final vendor = _VendorPicker(
+            order: order,
+            vendors: vendors,
+            onUpdate: onUpdate,
+          );
           if (compact) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1146,6 +1209,8 @@ class _OrderRow extends StatelessWidget {
                 details,
                 const SizedBox(height: 14),
                 state,
+                const SizedBox(height: 8),
+                vendor,
               ],
             );
           }
@@ -1153,10 +1218,154 @@ class _OrderRow extends StatelessWidget {
             children: [
               Expanded(flex: 3, child: customer),
               Expanded(flex: 3, child: details),
+              Expanded(flex: 2, child: vendor),
+              const SizedBox(width: 12),
               SizedBox(width: 118, child: state),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Chooses which approved vendor handles an order.
+class _VendorPicker extends StatelessWidget {
+  const _VendorPicker({
+    required this.order,
+    required this.vendors,
+    required this.onUpdate,
+  });
+
+  final Map<String, dynamic> order;
+  final List<Map<String, dynamic>> vendors;
+  final _UpdateRecord onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final assigned = order['vendorId'] as int?;
+    // Keep the assigned vendor listed even if it has been blocked since.
+    final choices = vendors.where(
+      (vendor) => vendor['status'] == 'approved' || vendor['id'] == assigned,
+    );
+    return DropdownButton<int?>(
+      value: assigned,
+      isExpanded: true,
+      underline: const SizedBox.shrink(),
+      style: const TextStyle(color: _navy, fontSize: 13),
+      items: [
+        const DropdownMenuItem(child: Text('No vendor assigned')),
+        ...choices.map(
+          (vendor) => DropdownMenuItem(
+            value: vendor['id'] as int,
+            child: Text(
+              vendor['businessName'] as String,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+      onChanged: (vendorId) {
+        if (vendorId == assigned) return;
+        onUpdate('/admin/orders/${Uri.encodeComponent(order['id'] as String)}/vendor', {
+          'vendorId': vendorId,
+        });
+      },
+    );
+  }
+}
+
+class _VendorsCard extends StatelessWidget {
+  const _VendorsCard({required this.vendors, required this.onUpdate});
+
+  final List<Map<String, dynamic>> vendors;
+  final _UpdateRecord onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    // Accounts waiting for a decision come first.
+    final sorted = [
+      ...vendors.where((vendor) => vendor['status'] == 'pending'),
+      ...vendors.where((vendor) => vendor['status'] != 'pending'),
+    ];
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SectionLabel(
+            title: 'Vendors',
+            subtitle: 'Approve laundries before they can sign in.',
+          ),
+          const SizedBox(height: 12),
+          if (sorted.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'No vendors have signed up yet.',
+                style: TextStyle(color: _muted),
+              ),
+            )
+          else
+            ...sorted.map(
+              (vendor) => _VendorRow(vendor: vendor, onUpdate: onUpdate),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VendorRow extends StatelessWidget {
+  const _VendorRow({required this.vendor, required this.onUpdate});
+
+  final Map<String, dynamic> vendor;
+  final _UpdateRecord onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = vendor['status'] as String;
+    void setStatus(String next) =>
+        onUpdate('/admin/vendors/${vendor['id']}/status', {'status': next});
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                vendor['businessName'] as String,
+                style: const TextStyle(
+                  color: _navy,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                '${vendor['email']} · $status',
+                style: const TextStyle(color: _muted, fontSize: 13),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (status != 'blocked')
+                TextButton(
+                  onPressed: () => setStatus('blocked'),
+                  child: Text(status == 'pending' ? 'Decline' : 'Block'),
+                ),
+              if (status != 'approved')
+                FilledButton(
+                  onPressed: () => setStatus('approved'),
+                  child: const Text('Approve'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

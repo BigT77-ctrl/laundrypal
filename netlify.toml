@@ -1,7 +1,8 @@
 "$schema" = "https://open-api.netlify.com/netlify.schema.json"
 
-# Publishes two Flutter web apps: the customer app (customer_app) at / and the
-# admin dashboard (admin-dashboard) at /admin/.
+# Publishes three Flutter web apps: the customer app (customer_app) at /, the
+# admin dashboard (admin-dashboard) at /admin/ and the vendor app (vendor_app)
+# at /vendor/.
 # Netlify's build image has no Flutter SDK, so the build command installs the
 # release the apps were created with before compiling them.
 #
@@ -19,10 +20,12 @@
     tar -xJf /tmp/flutter.tar.xz -C "$HOME" &&
     export FLUTTER_ROOT="$HOME/flutter" &&
     flutter() { "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" --packages="$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" "$@"; } &&
-    rm -rf customer_app/build/web admin-dashboard/build/web &&
+    rm -rf customer_app/build/web admin-dashboard/build/web vendor_app/build/web &&
     (cd customer_app && flutter build web --release --dart-define=API_URL=) &&
     (cd admin-dashboard && flutter build web --release --base-href /admin/ --dart-define=API_URL=) &&
-    cp -r admin-dashboard/build/web customer_app/build/web/admin
+    (cd vendor_app && flutter build web --release --base-href /vendor/ --dart-define=API_URL=) &&
+    cp -r admin-dashboard/build/web customer_app/build/web/admin &&
+    cp -r vendor_app/build/web customer_app/build/web/vendor
   """
 
 # To upgrade Flutter, change both values. Checksums are listed at

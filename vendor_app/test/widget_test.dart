@@ -17,6 +17,9 @@ class _FakeVendorService extends VendorService {
       'id': 'LP-2048',
       'status': 'picked_up',
       'total': 24.5,
+      'service': 'Wash & Fold',
+      'customer': 'Ada Obi',
+      'address': '1 Test St',
       'updatedAt': '2026-10-16T19:32:10.971Z',
     }),
   ];
@@ -43,6 +46,11 @@ void main() {
 
     expect(find.text('Vendor Login'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
+
+    await tester.tap(find.text('New laundry? Create an account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Business name'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
   });
 
   testWidgets('vendors can review and update an order', (tester) async {
@@ -59,7 +67,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Order #LP-2048'), findsOneWidget);
-    expect(find.text(r'Amount: $24.50'), findsOneWidget);
+    expect(find.text('Wash & Fold · NGN 24.50'), findsOneWidget);
 
     await tester.tap(find.text('Delivered'));
     await tester.pumpAndSettle();

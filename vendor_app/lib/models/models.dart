@@ -65,9 +65,10 @@ class AuthResponse {
 /// Order model
 class Order {
   final String id;
-  final String customerId;
-  final String? vendorId;
-  final String? riderId;
+  final String customer;
+  final String service;
+  final String address;
+  final String pickupWindow;
   final String status;
   final double totalAmount;
   final String? notes;
@@ -76,9 +77,10 @@ class Order {
   
   Order({
     required this.id,
-    required this.customerId,
-    this.vendorId,
-    this.riderId,
+    required this.customer,
+    required this.service,
+    required this.address,
+    required this.pickupWindow,
     required this.status,
     required this.totalAmount,
     this.notes,
@@ -88,9 +90,10 @@ class Order {
   
   factory Order.fromJson(Map<String, dynamic> json) => Order(
     id: json['id'] ?? '',
-    customerId: json['customerId'] ?? json['customer_id'] ?? '',
-    vendorId: json['vendorId'] ?? json['vendor_id'],
-    riderId: json['riderId'] ?? json['rider_id'],
+    customer: json['customer'] ?? '',
+    service: json['service'] ?? '',
+    address: json['address'] ?? '',
+    pickupWindow: json['pickupWindow'] ?? '',
     status: json['status'] ?? 'new',
     totalAmount: (json['total'] ?? 0).toDouble(),
     notes: json['notes'],
@@ -104,9 +107,10 @@ class Order {
   
   Map<String, dynamic> toJson() => {
     'id': id,
-    'customerId': customerId,
-    'vendorId': vendorId,
-    'riderId': riderId,
+    'customer': customer,
+    'service': service,
+    'address': address,
+    'pickupWindow': pickupWindow,
     'status': status,
     'total': totalAmount,
     'notes': notes,

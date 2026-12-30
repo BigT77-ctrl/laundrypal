@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/vendor_service.dart';
 
@@ -14,6 +15,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    context.read<VendorService>().reset();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadData();
     });
@@ -67,8 +69,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Expanded(
                         child: _SummaryCard(
                           title: 'Revenue',
-                          value: '\$${vendorService.summary!.totalRevenue.toStringAsFixed(2)}',
-                          icon: Icons.attach_money,
+                          value: _formatNaira(vendorService.summary!.totalRevenue),
+                          icon: Icons.payments,
                           color: Colors.green,
                         ),
                       ),
@@ -104,7 +106,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Recent Orders',
+                      'Your Orders',
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     if (vendorService.isLoading)
@@ -121,13 +123,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        'No orders found',
+                        'No orders yet. They appear here once LaundryPal assigns them to you.',
                         style: Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
                   )
                 else
-                  ...vendorService.orders.take(10).map((order) => _OrderCard(order: order)),
+                  ...vendorService.orders.map(
+                    (order) => _OrderCard(key: ValueKey(order.id), order: order),
+                  ),
 
                 if (vendorService.error != null) ...[
                   const SizedBox(height: 16),
@@ -163,6 +167,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 }
+
+String _formatNaira(double amount) => 'NGN ${amount.toStringAsFixed(2)}';
 
 /// Order statuses the backend accepts, with the labels shown to vendors.
 const _statusLabels = {
@@ -208,23 +214,15 @@ class _SummaryCard extends StatelessWidget {
 }
 
 class _OrderCard extends StatefulWidget {
-  final dynamic order;
+  final Order order;
 
-  const _OrderCard({required this.order});
+  const _OrderCard({super.key, required this.order});
 
   @override
   State<_OrderCard> createState() => _OrderCardState();
 }
 
 class _OrderCardState extends State<_OrderCard> {
-  late String _selectedStatus;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedStatus = widget.order.status;
-  }
-
   Future<void> _updateStatus(String newStatus) async {
     final vendorService = context.read<VendorService>();
     final success = await vendorService.updateOrderStatus(widget.order.id, newStatus);
@@ -232,7 +230,6 @@ class _OrderCardState extends State<_OrderCard> {
     if (!mounted) return;
     
     if (success) {
-      setState(() => _selectedStatus = newStatus);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Order updated')),
       );
@@ -255,17 +252,28 @@ class _OrderCardState extends State<_OrderCard> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Order #${widget.order.id}',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    'Order #${widget.order.id}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
-                _StatusBadge(status: _selectedStatus),
+                _StatusBadge(status: widget.order.status),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Amount: \$${widget.order.totalAmount.toStringAsFixed(2)}',
+              '${widget.order.service} · ${_formatNaira(widget.order.totalAmount)}',
               style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${widget.order.customer} · ${widget.order.address}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Text(
+              widget.order.pickupWindow,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -274,7 +282,7 @@ class _OrderCardState extends State<_OrderCard> {
                 final status = entry.key;
                 return ChoiceChip(
                   label: Text(entry.value),
-                  selected: _selectedStatus == status,
+                  selected: widget.order.status == status,
                   onSelected: (_) => _updateStatus(status),
                 );
               }).toList(),

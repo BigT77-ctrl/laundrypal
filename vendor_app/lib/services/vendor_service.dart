@@ -18,6 +18,13 @@ class VendorService extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get error => _error;
   
+  /// Drop the previous vendor's data when a dashboard opens for a new sign-in.
+  void reset() {
+    _orders = [];
+    _summary = null;
+    _error = null;
+  }
+
   /// Fetch vendor dashboard summary
   Future<void> fetchDashboardSummary() async {
     _isLoading = true;
@@ -26,7 +33,7 @@ class VendorService extends ChangeNotifier {
     
     try {
       final response = await _apiClient.get<DashboardSummary>(
-        '${ApiConfig.adminEndpoint}/summary',
+        '${ApiConfig.vendorEndpoint}/summary',
         fromJson: (json) => DashboardSummary.fromJson(json as Map<String, dynamic>),
       );
       
@@ -52,7 +59,7 @@ class VendorService extends ChangeNotifier {
     
     try {
       final response = await _apiClient.get<List>(
-        '${ApiConfig.adminEndpoint}/orders',
+        '${ApiConfig.vendorEndpoint}/orders',
         fromJson: (json) {
           final list = json as List?;
           return list ?? [];
@@ -83,7 +90,7 @@ class VendorService extends ChangeNotifier {
     
     try {
       final response = await _apiClient.patch<Order>(
-        '${ApiConfig.adminEndpoint}/orders/$orderId/status',
+        '${ApiConfig.vendorEndpoint}/orders/$orderId/status',
         data: {'status': status},
         fromJson: (json) => Order.fromJson(json as Map<String, dynamic>),
       );
@@ -97,6 +104,7 @@ class VendorService extends ChangeNotifier {
         _error = null;
         _isLoading = false;
         notifyListeners();
+        await fetchDashboardSummary();
         return true;
       } else {
         _error = response.error ?? 'Failed to update order status';

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { adminSessions, customerSessions } from "../../db/schema.js";
+import { adminSessions, customerSessions, vendors, vendorSessions } from "../../db/schema.js";
 
 export function hashToken(accessToken: string): string {
   return createHash("sha256").update(accessToken).digest("hex");
@@ -35,4 +35,23 @@ export async function readCustomerId(req: Request): Promise<number | undefined> 
     .where(eq(customerSessions.tokenHash, hashToken(accessToken)))
     .limit(1);
   return session?.customerId;
+}
+
+/** Returns the signed-in vendor's ID. Blocking a vendor ends their access immediately. */
+export async function readVendorId(req: Request): Promise<number | undefined> {
+  const accessToken = readAccessToken(req);
+  if (!accessToken) return undefined;
+  const [session] = await db
+    .select({ vendorId: vendorSessions.vendorId })
+    .from(vendorSessions)
+    .innerJoin(vendors, eq(vendorSessions.vendorId, vendors.id))
+    .where(
+      and(
+        eq(vendorSessions.tokenHash, hashToken(accessToken)),
+        gt(vendorSessions.expiresAt, new Date()),
+        eq(vendors.status, "approved"),
+      ),
+    )
+    .limit(1);
+  return session?.vendorId;
 }

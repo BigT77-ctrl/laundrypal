@@ -46,7 +46,7 @@ class AuthInterceptor extends Interceptor {
     // Handle 401 - Unauthorized
     if (err.response?.statusCode == 401) {
       await TokenStorage.clearAll();
-      // Could trigger logout here
+      ApiClient.onUnauthorized?.call();
     }
     return handler.next(err);
   }
@@ -54,6 +54,9 @@ class AuthInterceptor extends Interceptor {
 
 /// Main API client using Dio
 class ApiClient {
+  /// Called when the server no longer accepts the saved session.
+  static void Function()? onUnauthorized;
+
   static final ApiClient _instance = ApiClient._internal();
   late Dio _dio;
   
@@ -74,6 +77,14 @@ class ApiClient {
     _dio.interceptors.add(AuthInterceptor());
   }
   
+  static String _errorMessage(DioException error) {
+    final body = error.response?.data;
+    if (body is Map && body['message'] is String) return body['message'];
+    return error.response == null
+        ? 'Unable to reach LaundryPal. Check your connection and try again.'
+        : 'Something went wrong. Please try again.';
+  }
+
   /// GET request
   Future<ApiResponse<T>> get<T>(
     String endpoint, {
@@ -98,7 +109,7 @@ class ApiClient {
       );
     } on DioException catch (e) {
       return ApiResponse.error(
-        e.message ?? 'Network error',
+        _errorMessage(e),
         statusCode: e.response?.statusCode,
       );
     } catch (e) {
@@ -130,7 +141,7 @@ class ApiClient {
       );
     } on DioException catch (e) {
       return ApiResponse.error(
-        e.message ?? 'Network error',
+        _errorMessage(e),
         statusCode: e.response?.statusCode,
       );
     } catch (e) {
@@ -162,7 +173,7 @@ class ApiClient {
       );
     } on DioException catch (e) {
       return ApiResponse.error(
-        e.message ?? 'Network error',
+        _errorMessage(e),
         statusCode: e.response?.statusCode,
       );
     } catch (e) {
@@ -190,7 +201,7 @@ class ApiClient {
       );
     } on DioException catch (e) {
       return ApiResponse.error(
-        e.message ?? 'Network error',
+        _errorMessage(e),
         statusCode: e.response?.statusCode,
       );
     } catch (e) {
