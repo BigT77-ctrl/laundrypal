@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'api_config.dart';
+import '../config/api_config.dart';
 import 'token_storage.dart';
 
 /// API Response wrapper

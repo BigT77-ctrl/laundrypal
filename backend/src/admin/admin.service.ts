@@ -1,13 +1,5 @@
 import { Injectable } from '@nestjs/common';
 
-interface AdminSummary {
-  totalOrders: number;
-  totalRevenue: number;
-  pendingOrders: number;
-  completedToday: number;
-  avgOrderValue: number;
-}
-
 interface AdminStats {
   timestamp: Date;
   metric: string;
@@ -28,16 +20,6 @@ export class AdminService {
       { timestamp: new Date(), metric: 'revenue', value: 15000 },
       { timestamp: new Date(), metric: 'active_users', value: 320 },
     ];
-  }
-
-  getSummary(): AdminSummary {
-    return {
-      totalOrders: 1250,
-      totalRevenue: 125000,
-      pendingOrders: 45,
-      completedToday: 87,
-      avgOrderValue: 100,
-    };
   }
 
   getSystemHealth() {

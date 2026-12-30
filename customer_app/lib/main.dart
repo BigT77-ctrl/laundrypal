@@ -557,6 +557,7 @@ class _HomeScreenState extends State<_HomeScreen> {
     final customer = Uri.encodeQueryComponent(widget.session.fullName);
     final response = await http.get(
       Uri.parse('$_apiUrl/orders?role=customer&customer=$customer'),
+      headers: {'Authorization': 'Bearer ${widget.session.accessToken}'},
     );
     if (response.statusCode != 200) {
       throw FormatException('Orders are unavailable (${response.statusCode}).');
@@ -570,8 +571,11 @@ class _HomeScreenState extends State<_HomeScreen> {
   void _openTracker(_CustomerOrder order) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            LiveOrderTrackingScreen(orderId: order.id, address: order.address),
+        builder: (_) => LiveOrderTrackingScreen(
+          orderId: order.id,
+          address: order.address,
+          accessToken: widget.session.accessToken,
+        ),
       ),
     );
   }
@@ -908,10 +912,12 @@ class LiveOrderTrackingScreen extends StatefulWidget {
     super.key,
     required this.orderId,
     required this.address,
+    required this.accessToken,
   });
 
   final String orderId;
   final String address;
+  final String accessToken;
 
   @override
   State<LiveOrderTrackingScreen> createState() =>
@@ -951,6 +957,7 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
     try {
       final response = await http.get(
         Uri.parse('$_apiUrl/tracking/${widget.orderId}'),
+        headers: {'Authorization': 'Bearer ${widget.accessToken}'},
       );
       if (response.statusCode != 200) {
         throw FormatException(

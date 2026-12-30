@@ -50,14 +50,14 @@ class AuthResponse {
   });
   
   factory AuthResponse.fromJson(Map<String, dynamic> json) => AuthResponse(
-    accessToken: json['access_token'] ?? '',
-    expiresIn: json['expires_in'] ?? '24h',
+    accessToken: json['accessToken'] ?? '',
+    expiresIn: '${json['expiresIn'] ?? 3600}',
     user: json['user'] != null ? User.fromJson(json['user']) : null,
   );
   
   Map<String, dynamic> toJson() => {
-    'access_token': accessToken,
-    'expires_in': expiresIn,
+    'accessToken': accessToken,
+    'expiresIn': expiresIn,
     'user': user?.toJson(),
   };
 }
@@ -91,8 +91,8 @@ class Order {
     customerId: json['customerId'] ?? json['customer_id'] ?? '',
     vendorId: json['vendorId'] ?? json['vendor_id'],
     riderId: json['riderId'] ?? json['rider_id'],
-    status: json['status'] ?? 'pending',
-    totalAmount: (json['totalAmount'] ?? json['total_amount'] ?? 0).toDouble(),
+    status: json['status'] ?? 'new',
+    totalAmount: (json['total'] ?? 0).toDouble(),
     notes: json['notes'],
     createdAt: json['createdAt'] != null 
       ? DateTime.parse(json['createdAt'].toString())
@@ -108,7 +108,7 @@ class Order {
     'vendorId': vendorId,
     'riderId': riderId,
     'status': status,
-    'totalAmount': totalAmount,
+    'total': totalAmount,
     'notes': notes,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt?.toIso8601String(),

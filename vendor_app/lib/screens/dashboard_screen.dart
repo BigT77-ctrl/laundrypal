@@ -4,7 +4,7 @@ import '../services/auth_service.dart';
 import '../services/vendor_service.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({Key? key}) : super(key: key);
+  const DashboardScreen({super.key});
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -19,10 +19,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  void _loadData() {
+  Future<void> _loadData() async {
     final vendorService = context.read<VendorService>();
-    vendorService.fetchDashboardSummary();
-    vendorService.fetchOrders();
+    await vendorService.fetchDashboardSummary();
+    await vendorService.fetchOrders();
   }
 
   Future<void> _logout() async {
@@ -47,7 +47,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: Consumer<VendorService>(
         builder: (context, vendorService, _) {
           return RefreshIndicator(
-            onRefresh: (_) async => _loadData(),
+            onRefresh: _loadData,
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -164,6 +164,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
+/// Order statuses the backend accepts, with the labels shown to vendors.
+const _statusLabels = {
+  'new': 'New',
+  'confirmed': 'Confirmed',
+  'washing': 'Washing',
+  'ready': 'Ready',
+  'picked_up': 'Picked up',
+  'delivered': 'Delivered',
+};
+
 class _SummaryCard extends StatelessWidget {
   final String title;
   final String value;
@@ -246,7 +256,7 @@ class _OrderCardState extends State<_OrderCard> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Order #${widget.order.id.substring(0, 8)}',
+                  'Order #${widget.order.id}',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 _StatusBadge(status: _selectedStatus),
@@ -260,9 +270,10 @@ class _OrderCardState extends State<_OrderCard> {
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
-              children: ['pending', 'accepted', 'processing', 'completed'].map((status) {
+              children: _statusLabels.entries.map((entry) {
+                final status = entry.key;
                 return ChoiceChip(
-                  label: Text(status),
+                  label: Text(entry.value),
                   selected: _selectedStatus == status,
                   onSelected: (_) => _updateStatus(status),
                 );
@@ -282,10 +293,12 @@ class _StatusBadge extends StatelessWidget {
 
   Color _getColor() {
     switch (status) {
-      case 'pending': return Colors.orange;
-      case 'accepted': return Colors.blue;
-      case 'processing': return Colors.purple;
-      case 'completed': return Colors.green;
+      case 'new': return Colors.orange;
+      case 'confirmed': return Colors.blue;
+      case 'washing': return Colors.purple;
+      case 'ready': return Colors.teal;
+      case 'picked_up': return Colors.indigo;
+      case 'delivered': return Colors.green;
       default: return Colors.grey;
     }
   }
@@ -293,8 +306,8 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Chip(
-      label: Text(status),
-      backgroundColor: _getColor().withOpacity(0.2),
+      label: Text(_statusLabels[status] ?? status),
+      backgroundColor: _getColor().withValues(alpha: 0.2),
       labelStyle: TextStyle(color: _getColor()),
     );
   }

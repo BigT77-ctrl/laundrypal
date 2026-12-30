@@ -1,0 +1,28 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# Publishes the customer app (customer_app), a Flutter web app.
+# Netlify's build image has no Flutter SDK, so the build command installs the
+# release the app was created with before compiling the site.
+#
+# It starts Flutter's prebuilt tool directly instead of through bin/flutter. That
+# launcher asks git for the SDK's version, which fails where git is restricted
+# (such as Netlify agent runs) and leaves Flutter unable to resolve packages.
+#
+# API_URL is empty on purpose: the app then calls its API on the site's own
+# address, where netlify/functions answers, in production and in every preview.
+[build]
+  publish = "customer_app/build/web"
+  command = """
+    curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" -o /tmp/flutter.tar.xz &&
+    echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - &&
+    tar -xJf /tmp/flutter.tar.xz -C "$HOME" &&
+    export FLUTTER_ROOT="$HOME/flutter" &&
+    cd customer_app &&
+    "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" --packages="$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" build web --release --dart-define=API_URL=
+  """
+
+# To upgrade Flutter, change both values. Checksums are listed at
+# https://docs.flutter.dev/install/archive
+[build.environment]
+  FLUTTER_VERSION = "3.47.7"
+  FLUTTER_SHA256 = "af7455f540df951184c7953fbe3cf884766e7541dacf8571f9f582db03dd6230"

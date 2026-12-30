@@ -13,6 +13,13 @@ services:
       - PORT=3000
       - DATABASE_URL=postgresql://admin:admin@postgres:5432/admin_db
       - JWT_SECRET=your-secret-key-change-in-production
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
+      - DRIVER_EMAIL=${DRIVER_EMAIL:-}
+      - DRIVER_PASSWORD=${DRIVER_PASSWORD:-}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_VERIFY_SERVICE_SID=${TWILIO_VERIFY_SERVICE_SID:-}
     depends_on:
       postgres:
         condition: service_healthy

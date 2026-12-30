@@ -94,13 +94,22 @@ export class OrdersService {
   async getSummary() {
     const orders = await this.listOrders();
     const activeOrders = orders.filter((order) => order.status !== 'delivered');
+    const revenue = orders.reduce((total, order) => total + order.total, 0);
+    const today = new Date().toISOString().slice(0, 10);
     return {
       totalOrders: orders.length,
       activeOrders: activeOrders.length,
       readyForPickup: orders.filter((order) => order.status === 'ready').length,
       deliveredOrders: orders.filter((order) => order.status === 'delivered')
         .length,
-      revenue: orders.reduce((total, order) => total + order.total, 0),
+      revenue,
+      totalRevenue: revenue,
+      pendingOrders: orders.filter((order) => order.status === 'new').length,
+      completedToday: orders.filter(
+        (order) =>
+          order.status === 'delivered' && order.updatedAt.startsWith(today),
+      ).length,
+      avgOrderValue: orders.length ? revenue / orders.length : 0,
       orders: activeOrders,
     };
   }

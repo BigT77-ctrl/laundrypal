@@ -1,139 +1,324 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import twilio from 'twilio';
 
-interface Customer {
+const e164PhoneNumber = /^\+[1-9]\d{7,14}$/;
+const verificationCode = /^\d{4,10}$/;
+const customerName = /^[\p{L}][\p{L}\s.'-]{1,79}$/u;
+
+const scryptAsync = promisify(scrypt);
+
+export interface CustomerProfile {
   fullName: string;
   phoneNumber: string;
   createdAt: string;
 }
 
-interface TokenResponse {
-  access_token: string;
-  expires_in: string;
+interface DriverAccount {
+  email: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: string;
 }
 
 @Injectable()
 export class AuthService {
-  private otpStorage: Map<string, { code: string; expiresAt: number }> = new Map();
-
   constructor(private readonly jwtService: JwtService) {}
 
-  normalizePhoneNumber(phone: string): string {
-    return phone.replace(/\D/g, '');
+  private readonly customersPath = join(
+    process.cwd(),
+    '..',
+    'database',
+    'customers.json',
+  );
+  private readonly driversPath = join(
+    process.cwd(),
+    '..',
+    'database',
+    'drivers.json',
+  );
+
+  normalizePhoneNumber(phoneNumber: string): string {
+    const normalized = phoneNumber?.trim().replaceAll(' ', '');
+
+    if (!e164PhoneNumber.test(normalized)) {
+      throw new BadRequestException(
+        'phoneNumber must be a valid E.164 number, for example +15551234567.',
+      );
+    }
+
+    return normalized;
   }
 
   normalizeCode(code: string): string {
-    return code.trim();
+    const normalized = code?.trim();
+
+    if (!verificationCode.test(normalized)) {
+      throw new BadRequestException('code must contain 4 to 10 digits.');
+    }
+
+    return normalized;
   }
 
-  normalizeCustomerName(name: string): string {
-    return name.trim();
+  normalizeCustomerName(fullName: string): string {
+    const normalized = fullName?.trim().replace(/\s+/g, ' ');
+
+    if (!customerName.test(normalized)) {
+      throw new BadRequestException(
+        'fullName must contain 2 to 80 letters and may include spaces, apostrophes, periods, or hyphens.',
+      );
+    }
+
+    return normalized;
   }
 
   async requestOtp(phoneNumber: string): Promise<void> {
-    const code = Math.random().toString().slice(2, 8);
-    this.otpStorage.set(phoneNumber, {
-      code,
-      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
+    await this.verifyService.verifications.create({
+      to: phoneNumber,
+      channel: 'sms',
     });
-    console.log(`OTP for ${phoneNumber}: ${code}`);
-  }
-
-  async requestRegistrationOtp(phoneNumber: string): Promise<void> {
-    await this.requestOtp(phoneNumber);
-  }
-
-  async requestLoginOtp(phoneNumber: string): Promise<void> {
-    await this.requestOtp(phoneNumber);
   }
 
   async verifyOtp(phoneNumber: string, code: string): Promise<boolean> {
-    const stored = this.otpStorage.get(phoneNumber);
-    if (!stored || stored.expiresAt < Date.now()) {
-      return false;
+    const verification = await this.verifyService.verificationChecks.create({
+      to: phoneNumber,
+      code,
+    });
+
+    return verification.status === 'approved';
+  }
+
+  async requestRegistrationOtp(phoneNumber: string): Promise<void> {
+    if (await this.findCustomer(phoneNumber)) {
+      throw new ConflictException(
+        'An account already exists for this phone number. Please sign in instead.',
+      );
     }
-    return stored.code === code;
+    await this.requestOtp(phoneNumber);
   }
 
   async registerCustomer(
     fullName: string,
     phoneNumber: string,
     code: string,
-  ): Promise<Customer> {
-    const verified = await this.verifyOtp(phoneNumber, code);
-    if (!verified) {
-      throw new UnauthorizedException('Invalid or expired code');
+  ): Promise<CustomerProfile> {
+    if (!(await this.verifyOtp(phoneNumber, code))) {
+      throw new BadRequestException(
+        'The verification code is invalid or expired.',
+      );
     }
-    return {
+    if (await this.findCustomer(phoneNumber)) {
+      throw new ConflictException(
+        'An account already exists for this phone number. Please sign in instead.',
+      );
+    }
+
+    const customer = {
       fullName,
       phoneNumber,
       createdAt: new Date().toISOString(),
     };
+    const customers = await this.readRecords<CustomerProfile>(
+      this.customersPath,
+    );
+    customers.push(customer);
+    await this.writeRecords(this.customersPath, customers);
+    return customer;
   }
 
-  async signInCustomer(phoneNumber: string, code: string): Promise<Customer> {
-    const verified = await this.verifyOtp(phoneNumber, code);
-    if (!verified) {
-      throw new UnauthorizedException('Invalid or expired code');
+  async requestLoginOtp(phoneNumber: string): Promise<void> {
+    if (!(await this.findCustomer(phoneNumber))) {
+      throw new NotFoundException(
+        'No account was found for this phone number. Please create an account first.',
+      );
     }
+    await this.requestOtp(phoneNumber);
+  }
+
+  async signInCustomer(
+    phoneNumber: string,
+    code: string,
+  ): Promise<CustomerProfile> {
+    if (!(await this.verifyOtp(phoneNumber, code))) {
+      throw new BadRequestException(
+        'The verification code is invalid or expired.',
+      );
+    }
+    const customer = await this.findCustomer(phoneNumber);
+    if (!customer) {
+      throw new NotFoundException(
+        'No account was found for this phone number. Please create an account first.',
+      );
+    }
+    return customer;
+  }
+
+  createCustomerSession(customer: CustomerProfile) {
     return {
-      fullName: 'Customer',
-      phoneNumber,
-      createdAt: new Date().toISOString(),
+      accessToken: this.jwtService.sign({
+        sub: customer.phoneNumber,
+        phoneNumber: customer.phoneNumber,
+        role: 'customer',
+      }),
+      tokenType: 'Bearer',
+      expiresIn: 3600,
+      customer,
     };
   }
 
-  createCustomerSession(customer: Customer): TokenResponse {
-    const token = this.jwtService.sign({
-      sub: `customer_${customer.phoneNumber}`,
-      phoneNumber: customer.phoneNumber,
-      name: customer.fullName,
-      role: 'customer',
-    });
-    return {
-      access_token: token,
-      expires_in: '24h',
-    };
-  }
+  createAdminSession(email: string, password: string) {
+    const configuredEmail = process.env.ADMIN_EMAIL;
+    const configuredPassword = process.env.ADMIN_PASSWORD;
+    if (!configuredEmail || !configuredPassword) {
+      throw new InternalServerErrorException(
+        'Administrator authentication is not configured on this server.',
+      );
+    }
 
-  createAdminSession(email: string, password: string): TokenResponse {
-    // Mock admin authentication
-    if (email === 'admin@example.com' && password === 'admin') {
-      const token = this.jwtService.sign({
-        sub: 'admin_user',
-        email,
+    const normalizedEmail = email?.trim().toLowerCase();
+    if (
+      !this.credentialsMatch(normalizedEmail, configuredEmail.toLowerCase()) ||
+      !this.credentialsMatch(password, configuredPassword)
+    ) {
+      throw new UnauthorizedException('Invalid administrator credentials.');
+    }
+
+    return {
+      accessToken: this.jwtService.sign({
+        sub: normalizedEmail,
+        email: normalizedEmail,
         role: 'admin',
-      });
-      return {
-        access_token: token,
-        expires_in: '24h',
-      };
+      }),
+      tokenType: 'Bearer',
+      expiresIn: 3600,
+    };
+  }
+
+  async createDriverSession(email: string, password: string) {
+    const normalizedEmail = email?.trim().toLowerCase() ?? '';
+    const configuredEmail = process.env.DRIVER_EMAIL;
+    const configuredPassword = process.env.DRIVER_PASSWORD;
+    const isConfiguredDriver =
+      !!configuredEmail &&
+      !!configuredPassword &&
+      this.credentialsMatch(normalizedEmail, configuredEmail.toLowerCase()) &&
+      this.credentialsMatch(password, configuredPassword);
+
+    if (
+      !isConfiguredDriver &&
+      !(await this.isRegisteredDriver(normalizedEmail, password))
+    ) {
+      throw new UnauthorizedException('Invalid driver credentials.');
     }
-    throw new UnauthorizedException('Invalid admin credentials');
+    return this.driverSession(normalizedEmail);
   }
 
-  createDriverSession(email: string, password: string): TokenResponse {
-    const token = this.jwtService.sign({
-      sub: `driver_${email}`,
-      email,
-      role: 'driver',
+  async registerDriver(email: string, password: string) {
+    const normalizedEmail = email?.trim().toLowerCase() ?? '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new BadRequestException('Enter a valid email address.');
+    }
+    if (typeof password !== 'string' || password.length < 8) {
+      throw new BadRequestException('password must have at least 8 characters.');
+    }
+
+    const drivers = await this.readRecords<DriverAccount>(this.driversPath);
+    if (
+      normalizedEmail === process.env.DRIVER_EMAIL?.toLowerCase() ||
+      drivers.some((driver) => driver.email === normalizedEmail)
+    ) {
+      throw new ConflictException(
+        'An account already exists for this email. Please sign in instead.',
+      );
+    }
+
+    const salt = randomBytes(16).toString('hex');
+    drivers.push({
+      email: normalizedEmail,
+      salt,
+      passwordHash: (await this.hashPassword(password, salt)).toString('hex'),
+      createdAt: new Date().toISOString(),
     });
+    await this.writeRecords(this.driversPath, drivers);
+    return this.driverSession(normalizedEmail);
+  }
+
+  private driverSession(email: string) {
     return {
-      access_token: token,
-      expires_in: '24h',
+      accessToken: this.jwtService.sign({ sub: email, email, role: 'driver' }),
+      tokenType: 'Bearer',
+      expiresIn: 3600,
     };
   }
 
-  async registerDriver(email: string, password: string): Promise<TokenResponse> {
-    // Mock driver registration
-    const token = this.jwtService.sign({
-      sub: `driver_${email}`,
-      email,
-      role: 'driver',
-    });
-    return {
-      access_token: token,
-      expires_in: '24h',
-    };
+  private async isRegisteredDriver(email: string, password: string) {
+    const drivers = await this.readRecords<DriverAccount>(this.driversPath);
+    const driver = drivers.find((candidate) => candidate.email === email);
+    if (!driver || typeof password !== 'string') return false;
+    return timingSafeEqual(
+      await this.hashPassword(password, driver.salt),
+      Buffer.from(driver.passwordHash, 'hex'),
+    );
+  }
+
+  private hashPassword(password: string, salt: string): Promise<Buffer> {
+    return scryptAsync(password, salt, 64) as Promise<Buffer>;
+  }
+
+  private async findCustomer(phoneNumber: string) {
+    const customers = await this.readRecords<CustomerProfile>(
+      this.customersPath,
+    );
+    return customers.find((customer) => customer.phoneNumber === phoneNumber);
+  }
+
+  private async readRecords<T>(path: string): Promise<T[]> {
+    try {
+      return JSON.parse(await readFile(path, 'utf8')) as T[];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    }
+  }
+
+  private async writeRecords<T>(path: string, records: T[]): Promise<void> {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, `${JSON.stringify(records, null, 2)}\n`);
+  }
+
+  private get verifyService() {
+    const accountSid = process.env.TWILIO_ACCOUNT_SID;
+    const authToken = process.env.TWILIO_AUTH_TOKEN;
+    const verifyServiceSid = process.env.TWILIO_VERIFY_SERVICE_SID;
+
+    if (!accountSid || !authToken || !verifyServiceSid) {
+      throw new InternalServerErrorException(
+        'Twilio Verify is not configured on this server.',
+      );
+    }
+
+    return twilio(accountSid, authToken).verify.v2.services(verifyServiceSid);
+  }
+
+  private credentialsMatch(value: string, expected: string): boolean {
+    const actual = Buffer.from(value ?? '');
+    const configured = Buffer.from(expected);
+    return (
+      actual.length === configured.length &&
+      timingSafeEqual(actual, configured)
+    );
   }
 }
