@@ -1,15 +1,33 @@
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { customerSessions } from "../../db/schema.js";
+import { adminSessions, customerSessions } from "../../db/schema.js";
 
 export function hashToken(accessToken: string): string {
   return createHash("sha256").update(accessToken).digest("hex");
 }
 
+function readAccessToken(req: Request): string | undefined {
+  return req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+}
+
+/** Whether the request carries the access token of an admin session that hasn't expired. */
+export async function isAdmin(req: Request): Promise<boolean> {
+  const accessToken = readAccessToken(req);
+  if (!accessToken) return false;
+  const sessions = await db
+    .select({ expiresAt: adminSessions.expiresAt })
+    .from(adminSessions)
+    .where(
+      and(eq(adminSessions.tokenHash, hashToken(accessToken)), gt(adminSessions.expiresAt, new Date())),
+    )
+    .limit(1);
+  return sessions.length > 0;
+}
+
 /** Returns the signed-in customer's ID, or undefined without a valid access token. */
 export async function readCustomerId(req: Request): Promise<number | undefined> {
-  const accessToken = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  const accessToken = readAccessToken(req);
   if (!accessToken) return undefined;
   const [session] = await db
     .select({ customerId: customerSessions.customerId })

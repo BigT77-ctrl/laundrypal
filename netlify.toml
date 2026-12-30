@@ -1,14 +1,15 @@
 "$schema" = "https://open-api.netlify.com/netlify.schema.json"
 
-# Publishes the customer app (customer_app), a Flutter web app.
+# Publishes two Flutter web apps: the customer app (customer_app) at / and the
+# admin dashboard (admin-dashboard) at /admin/.
 # Netlify's build image has no Flutter SDK, so the build command installs the
-# release the app was created with before compiling the site.
+# release the apps were created with before compiling them.
 #
 # It starts Flutter's prebuilt tool directly instead of through bin/flutter. That
 # launcher asks git for the SDK's version, which fails where git is restricted
 # (such as Netlify agent runs) and leaves Flutter unable to resolve packages.
 #
-# API_URL is empty on purpose: the app then calls its API on the site's own
+# API_URL is empty on purpose: the apps then call their API on the site's own
 # address, where netlify/functions answers, in production and in every preview.
 [build]
   publish = "customer_app/build/web"
@@ -17,8 +18,11 @@
     echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - &&
     tar -xJf /tmp/flutter.tar.xz -C "$HOME" &&
     export FLUTTER_ROOT="$HOME/flutter" &&
-    cd customer_app &&
-    "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" --packages="$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" build web --release --dart-define=API_URL=
+    flutter() { "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" --packages="$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" "$@"; } &&
+    rm -rf customer_app/build/web admin-dashboard/build/web &&
+    (cd customer_app && flutter build web --release --dart-define=API_URL=) &&
+    (cd admin-dashboard && flutter build web --release --base-href /admin/ --dart-define=API_URL=) &&
+    cp -r admin-dashboard/build/web customer_app/build/web/admin
   """
 
 # To upgrade Flutter, change both values. Checksums are listed at

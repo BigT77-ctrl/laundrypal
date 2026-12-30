@@ -100,6 +100,11 @@ class _AdminAccessState extends State<_AdminAccess> {
     if (mounted) setState(() => _accessToken = accessToken);
   }
 
+  Future<void> _endSession() async {
+    await _sessionStore.clear();
+    if (mounted) setState(() => _accessToken = null);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_restoringSession) {
@@ -108,7 +113,10 @@ class _AdminAccessState extends State<_AdminAccess> {
     if (_accessToken == null) {
       return _AdminSignIn(onAuthenticated: _startSession);
     }
-    return AdminDashboard(accessToken: _accessToken!);
+    return AdminDashboard(
+      accessToken: _accessToken!,
+      onSignOut: _endSession,
+    );
   }
 }
 
@@ -146,6 +154,9 @@ class _AdminSignInState extends State<_AdminSignIn> {
           'password': _passwordController.text,
         }),
       );
+      if (response.statusCode == 401) {
+        throw const FormatException('Wrong email or password.');
+      }
       if (response.statusCode != 200) {
         throw FormatException('Sign-in failed (${response.statusCode}).');
       }
@@ -248,9 +259,14 @@ class _AdminSignInState extends State<_AdminSignIn> {
 }
 
 class AdminDashboard extends StatefulWidget {
-  const AdminDashboard({super.key, required this.accessToken});
+  const AdminDashboard({
+    super.key,
+    required this.accessToken,
+    required this.onSignOut,
+  });
 
   final String accessToken;
+  final Future<void> Function() onSignOut;
 
   @override
   State<AdminDashboard> createState() => _AdminDashboardState();
@@ -264,6 +280,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       Uri.parse('$_apiUrl/admin/summary'),
       headers: {'Authorization': 'Bearer ${widget.accessToken}'},
     );
+    if (response.statusCode == 401) await widget.onSignOut();
     if (response.statusCode != 200) {
       throw FormatException(
         'Dashboard is unavailable (${response.statusCode}).',
@@ -300,6 +317,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   return _DashboardContent(
                     summary: snapshot.data!,
                     onRefresh: _refresh,
+                    onSignOut: widget.onSignOut,
                   );
                 },
               ),
@@ -312,10 +330,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
 }
 
 class _DashboardContent extends StatelessWidget {
-  const _DashboardContent({required this.summary, required this.onRefresh});
+  const _DashboardContent({
+    required this.summary,
+    required this.onRefresh,
+    required this.onSignOut,
+  });
 
   final Map<String, dynamic> summary;
   final Future<void> Function() onRefresh;
+  final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -343,7 +366,11 @@ class _DashboardContent extends StatelessWidget {
               40,
             ),
             children: [
-              _Header(compact: compact, onRefresh: onRefresh),
+              _Header(
+                compact: compact,
+                onRefresh: onRefresh,
+                onSignOut: onSignOut,
+              ),
               const SizedBox(height: 30),
               _OperationsBanner(
                 activeOrders: activeOrders,
@@ -485,7 +512,6 @@ class _Sidebar extends StatelessWidget {
               const _NavItem(
                 icon: Icons.receipt_long_outlined,
                 label: 'Orders',
-                badge: '12',
               ),
               const _NavItem(
                 icon: Icons.storefront_outlined,
@@ -558,10 +584,15 @@ class _Sidebar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.compact, required this.onRefresh});
+  const _Header({
+    required this.compact,
+    required this.onRefresh,
+    required this.onSignOut,
+  });
 
   final bool compact;
   final Future<void> Function() onRefresh;
+  final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -629,6 +660,17 @@ class _Header extends StatelessWidget {
             side: const BorderSide(color: _border),
           ),
         ),
+        const SizedBox(width: 8),
+        IconButton(
+          onPressed: onSignOut,
+          tooltip: 'Sign out',
+          icon: const Icon(Icons.logout_rounded),
+          style: IconButton.styleFrom(
+            foregroundColor: _navy,
+            backgroundColor: Colors.white,
+            side: const BorderSide(color: _border),
+          ),
+        ),
       ],
     );
     if (compact) {
@@ -638,8 +680,11 @@ class _Header extends StatelessWidget {
       );
     }
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [heading, actions],
+      children: [
+        Expanded(child: heading),
+        const SizedBox(width: 20),
+        actions,
+      ],
     );
   }
 }
@@ -1263,13 +1308,11 @@ class _NavItem extends StatelessWidget {
     required this.icon,
     required this.label,
     this.selected = false,
-    this.badge,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
-  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -1289,23 +1332,6 @@ class _NavItem extends StatelessWidget {
             label,
             style: TextStyle(color: color, fontWeight: FontWeight.w600),
           ),
-          const Spacer(),
-          if (badge != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: selected ? _blue : const Color(0xFF33415A),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                badge!,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
         ],
       ),
     );
