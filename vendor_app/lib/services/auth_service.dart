@@ -80,14 +80,24 @@ class AuthService extends ChangeNotifier {
   }
   
   /// Create a vendor account. It can sign in once an admin approves it.
-  Future<bool> registerVendor(String businessName, String email, String password) async {
+  Future<bool> registerVendor(
+    String businessName,
+    String address,
+    String email,
+    String password,
+  ) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     
     final response = await _apiClient.post<Map>(
       '${ApiConfig.authEndpoint}/vendor/register',
-      data: {'businessName': businessName, 'email': email, 'password': password},
+      data: {
+        'businessName': businessName,
+        'address': address,
+        'email': email,
+        'password': password,
+      },
       fromJson: (json) => json as Map,
     );
     

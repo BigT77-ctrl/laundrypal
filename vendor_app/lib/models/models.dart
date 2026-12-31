@@ -69,6 +69,8 @@ class Order {
   final String service;
   final String address;
   final String pickupWindow;
+  /// The rider delivering the order, once one has accepted it.
+  final String? rider;
   final String status;
   final double totalAmount;
   final String? notes;
@@ -81,6 +83,7 @@ class Order {
     required this.service,
     required this.address,
     required this.pickupWindow,
+    this.rider,
     required this.status,
     required this.totalAmount,
     this.notes,
@@ -94,6 +97,7 @@ class Order {
     service: json['service'] ?? '',
     address: json['address'] ?? '',
     pickupWindow: json['pickupWindow'] ?? '',
+    rider: json['rider'],
     status: json['status'] ?? 'new',
     totalAmount: (json['total'] ?? 0).toDouble(),
     notes: json['notes'],
@@ -111,6 +115,7 @@ class Order {
     'service': service,
     'address': address,
     'pickupWindow': pickupWindow,
+    'rider': rider,
     'status': status,
     'total': totalAmount,
     'notes': notes,

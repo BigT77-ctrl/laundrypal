@@ -275,6 +275,11 @@ class _OrderCardState extends State<_OrderCard> {
               widget.order.pickupWindow,
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (widget.order.rider != null)
+              Text(
+                'Rider: ${widget.order.rider}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -283,7 +288,10 @@ class _OrderCardState extends State<_OrderCard> {
                 return ChoiceChip(
                   label: Text(entry.value),
                   selected: widget.order.status == status,
-                  onSelected: (_) => _updateStatus(status),
+                  // Once a rider has the order, they report its progress.
+                  onSelected: widget.order.rider == null
+                      ? (_) => _updateStatus(status)
+                      : null,
                 );
               }).toList(),
             ),

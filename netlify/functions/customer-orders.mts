@@ -1,7 +1,7 @@
 import type { Config, Context } from "@netlify/functions";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { orders } from "../../db/schema.js";
+import { orders, riders } from "../../db/schema.js";
 import { readCustomerId } from "../lib/session.mjs";
 
 // Orders and live tracking for the customer app. Customers only see their own orders.
@@ -29,14 +29,26 @@ export default async (req: Request, context: Context) => {
 
     const orderId = context.params.orderId ?? "";
     const [location] = await db
-      .select({ latitude: orders.riderLatitude, longitude: orders.riderLongitude })
+      .select({
+        latitude: orders.riderLatitude,
+        longitude: orders.riderLongitude,
+        rider: riders.fullName,
+      })
       .from(orders)
-      .where(and(eq(orders.id, orderId), eq(orders.customerId, customerId)))
+      .leftJoin(riders, eq(orders.riderId, riders.id))
+      .where(
+        and(
+          eq(orders.id, orderId),
+          eq(orders.customerId, customerId),
+          eq(orders.status, "picked_up"),
+        ),
+      )
       .limit(1);
     if (location?.latitude == null || location.longitude == null) {
       return Response.json({ message: "No rider location for this order yet." }, { status: 404 });
     }
-    return Response.json({ orderId, ...location });
+    const rider = location.rider?.split(" ")[0] ?? "Your rider";
+    return Response.json({ orderId, ...location, rider });
   } catch (error) {
     console.error("Loading customer orders failed", error);
     return Response.json(

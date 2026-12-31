@@ -3,10 +3,17 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { eq, lt } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { adminSessions, vendors, vendorSessions } from "../../db/schema.js";
+import {
+  adminSessions,
+  riders,
+  riderSessions,
+  vendors,
+  vendorSessions,
+} from "../../db/schema.js";
 import { hashToken } from "../lib/session.mjs";
 
-// Password sign-in for the admin dashboard and the vendor app, and vendor sign-up.
+// Password sign-in for the admin dashboard, the vendor app and the rider app, and
+// sign-up for vendors and riders.
 // They share one function because they share one rate limit (see config below).
 
 const SESSION_HOURS = 12;
@@ -26,6 +33,7 @@ function readText(body: Body, field: string): string {
 }
 
 const readEmail = (body: Body) => readText(body, "email").trim().toLowerCase();
+const readLine = (body: Body, field: string) => readText(body, field).trim().replace(/\s+/g, " ");
 
 function newSession() {
   const accessToken = randomBytes(32).toString("base64url");
@@ -61,50 +69,103 @@ async function signInAdmin(body: Body): Promise<Response> {
   return Response.json(session.response);
 }
 
-async function registerVendor(body: Body): Promise<Response> {
-  const businessName = readText(body, "businessName").trim().replace(/\s+/g, " ");
-  const email = readEmail(body);
-  const password = readText(body, "password");
-  if (businessName.length < 2 || businessName.length > 80) {
-    return reply(400, "Enter your business name (2 to 80 characters).");
-  }
+/** Checks the sign-up details vendors and riders share. */
+function checkCredentials(email: string, password: string): Response | undefined {
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return reply(400, "Enter a valid email address.");
   }
   if (password.length < 8 || password.length > 200) {
     return reply(400, "Choose a password with at least 8 characters.");
   }
+}
 
+async function hashPassword(password: string) {
   const passwordSalt = randomBytes(16).toString("hex");
   const passwordHash = (await scryptAsync(password, passwordSalt, 64)).toString("hex");
-  const created = await db
-    .insert(vendors)
-    .values({ businessName, email, passwordSalt, passwordHash })
-    .onConflictDoNothing()
-    .returning({ id: vendors.id });
-  if (created.length === 0) {
-    return reply(409, "An account already exists for this email. Please sign in instead.");
+  return { passwordSalt, passwordHash };
+}
+
+const registered = (created: unknown[]) =>
+  created.length === 0
+    ? reply(409, "An account already exists for this email. Please sign in instead.")
+    : reply(201, "Account created. You can sign in once LaundryPal has approved it.");
+
+async function registerVendor(body: Body): Promise<Response> {
+  const businessName = readLine(body, "businessName");
+  const address = readLine(body, "address");
+  const email = readEmail(body);
+  const password = readText(body, "password");
+  if (businessName.length < 2 || businessName.length > 80) {
+    return reply(400, "Enter your business name (2 to 80 characters).");
   }
-  return reply(201, "Account created. You can sign in once LaundryPal has approved it.");
+  if (address.length < 5 || address.length > 200) {
+    return reply(400, "Enter the address where riders collect orders.");
+  }
+  const problem = checkCredentials(email, password);
+  if (problem) return problem;
+  return registered(
+    await db
+      .insert(vendors)
+      .values({ businessName, address, email, ...(await hashPassword(password)) })
+      .onConflictDoNothing()
+      .returning({ id: vendors.id }),
+  );
+}
+
+async function registerRider(body: Body): Promise<Response> {
+  const fullName = readLine(body, "fullName");
+  const email = readEmail(body);
+  const password = readText(body, "password");
+  if (fullName.length < 2 || fullName.length > 80) {
+    return reply(400, "Enter your full name (2 to 80 characters).");
+  }
+  const problem = checkCredentials(email, password);
+  if (problem) return problem;
+  return registered(
+    await db
+      .insert(riders)
+      .values({ fullName, email, ...(await hashPassword(password)) })
+      .onConflictDoNothing()
+      .returning({ id: riders.id }),
+  );
+}
+
+type Account = { passwordSalt: string; passwordHash: string; status: string };
+
+/** Returns the reply that refuses the sign-in, or undefined when it may go ahead. */
+async function refuseSignIn(account: Account | undefined, body: Body): Promise<Response | undefined> {
+  // Hash even for unknown emails, so response times don't reveal which accounts exist.
+  const hash = await scryptAsync(readText(body, "password"), account?.passwordSalt ?? "none", 64);
+  if (!account || !timingSafeEqual(hash, Buffer.from(account.passwordHash, "hex"))) {
+    return reply(401, "Wrong email or password.");
+  }
+  if (account.status === "pending") {
+    return reply(403, "Your account is waiting for approval. Please try again later.");
+  }
+  if (account.status !== "approved") {
+    return reply(403, "This account is blocked. Please contact LaundryPal.");
+  }
 }
 
 async function signInVendor(body: Body): Promise<Response> {
   const [vendor] = await db.select().from(vendors).where(eq(vendors.email, readEmail(body))).limit(1);
-  // Hash even for unknown emails, so response times don't reveal which accounts exist.
-  const hash = await scryptAsync(readText(body, "password"), vendor?.passwordSalt ?? "none", 64);
-  if (!vendor || !timingSafeEqual(hash, Buffer.from(vendor.passwordHash, "hex"))) {
-    return reply(401, "Wrong email or password.");
-  }
-  if (vendor.status === "pending") {
-    return reply(403, "Your account is waiting for approval. Please try again later.");
-  }
-  if (vendor.status !== "approved") {
-    return reply(403, "This account is blocked. Please contact LaundryPal.");
-  }
+  const refusal = await refuseSignIn(vendor, body);
+  if (refusal) return refusal;
 
   const session = newSession();
   await db.delete(vendorSessions).where(lt(vendorSessions.expiresAt, new Date()));
   await db.insert(vendorSessions).values({ ...session.row, vendorId: vendor.id });
+  return Response.json(session.response);
+}
+
+async function signInRider(body: Body): Promise<Response> {
+  const [rider] = await db.select().from(riders).where(eq(riders.email, readEmail(body))).limit(1);
+  const refusal = await refuseSignIn(rider, body);
+  if (refusal) return refusal;
+
+  const session = newSession();
+  await db.delete(riderSessions).where(lt(riderSessions.expiresAt, new Date()));
+  await db.insert(riderSessions).values({ ...session.row, riderId: rider.id });
   return Response.json(session.response);
 }
 
@@ -119,6 +180,10 @@ export default async (req: Request) => {
         return await registerVendor(body);
       case "/auth/vendor/login":
         return await signInVendor(body);
+      case "/auth/rider/register":
+        return await registerRider(body);
+      case "/auth/rider/login":
+        return await signInRider(body);
       default:
         return reply(404, "Not found.");
     }
@@ -129,7 +194,13 @@ export default async (req: Request) => {
 };
 
 export const config: Config = {
-  path: ["/auth/admin/login", "/auth/vendor/register", "/auth/vendor/login"],
+  path: [
+    "/auth/admin/login",
+    "/auth/vendor/register",
+    "/auth/vendor/login",
+    "/auth/rider/register",
+    "/auth/rider/login",
+  ],
   method: "POST",
   // Slows down password guessing and bulk sign-ups. The plan allows two rate
   // limit rules per project; customer-auth uses the other one.

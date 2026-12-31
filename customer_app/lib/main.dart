@@ -925,16 +925,10 @@ class LiveOrderTrackingScreen extends StatefulWidget {
 }
 
 class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
-  static final _route = <LatLng>[
-    LatLng(40.7184, -74.0058),
-    LatLng(40.7193, -74.0070),
-    LatLng(40.7206, -74.0084),
-    LatLng(40.7219, -74.0096),
-    LatLng(40.7230, -74.0106),
-  ];
-
+  final _map = MapController();
   Timer? _trackingTimer;
-  LatLng _riderLocation = _route[2];
+  LatLng? _riderLocation;
+  String _rider = 'Your rider';
   String? _trackingError;
 
   @override
@@ -950,6 +944,7 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
   @override
   void dispose() {
     _trackingTimer?.cancel();
+    _map.dispose();
     super.dispose();
   }
 
@@ -959,82 +954,94 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
         Uri.parse('$_apiUrl/tracking/${widget.orderId}'),
         headers: {'Authorization': 'Bearer ${widget.accessToken}'},
       );
+      if (!mounted) return;
+      if (response.statusCode == 404) {
+        setState(() {
+          _riderLocation = null;
+          _trackingError = null;
+        });
+        return;
+      }
       if (response.statusCode != 200) {
         throw FormatException(
           'Tracking is unavailable (${response.statusCode}).',
         );
       }
       final location = jsonDecode(response.body) as Map<String, dynamic>;
-      if (!mounted) return;
+      final position = LatLng(
+        (location['latitude'] as num).toDouble(),
+        (location['longitude'] as num).toDouble(),
+      );
+      // Follow the rider only once they leave the visible part of the map, so
+      // the customer can still look around.
+      if (_riderLocation != null &&
+          !_map.camera.visibleBounds.contains(position)) {
+        _map.move(position, _map.camera.zoom);
+      }
       setState(() {
-        _riderLocation = LatLng(
-          (location['latitude'] as num).toDouble(),
-          (location['longitude'] as num).toDouble(),
-        );
+        _riderLocation = position;
+        _rider = location['rider'] as String;
         _trackingError = null;
       });
-    } on Exception catch (error) {
+    } on Exception {
       if (!mounted) return;
       setState(
-        () => _trackingError = 'Unable to refresh rider location: $error',
+        () => _trackingError =
+            'Unable to refresh the rider\'s location. Trying again shortly.',
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final arrived =
-        const Distance().as(LengthUnit.Meter, _riderLocation, _route.last) < 40;
+    final riderLocation = _riderLocation;
     return Scaffold(
       appBar: AppBar(title: Text('Track order ${widget.orderId}')),
       body: Column(
         children: [
           Expanded(
-            child: FlutterMap(
-              options: MapOptions(initialCenter: _route[2], initialZoom: 14.5),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.laundrypal.customer',
-                ),
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: _route,
-                      strokeWidth: 5,
-                      color: _blue.withValues(alpha: 0.75),
-                    ),
-                  ],
-                ),
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: _route.last,
-                      width: 56,
-                      height: 56,
-                      child: const _MapMarker(
-                        icon: Icons.home,
-                        color: Color(0xFF16805B),
+            child: riderLocation == null
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Text(
+                        'The map appears here as soon as your rider shares their location.',
+                        textAlign: TextAlign.center,
                       ),
                     ),
-                    Marker(
-                      point: _riderLocation,
-                      width: 64,
-                      height: 64,
-                      child: const _MapMarker(
-                        icon: Icons.local_shipping,
-                        color: _blue,
-                      ),
+                  )
+                : FlutterMap(
+                    mapController: _map,
+                    options: MapOptions(
+                      initialCenter: riderLocation,
+                      initialZoom: 14.5,
                     ),
-                  ],
-                ),
-                const RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution('OpenStreetMap contributors'),
-                  ],
-                ),
-              ],
-            ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.laundrypal.customer',
+                      ),
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: riderLocation,
+                            width: 64,
+                            height: 64,
+                            child: const _MapMarker(
+                              icon: Icons.local_shipping,
+                              color: _blue,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const RichAttributionWidget(
+                        attributions: [
+                          TextSourceAttribution('OpenStreetMap contributors'),
+                        ],
+                      ),
+                    ],
+                  ),
           ),
           Container(
             width: double.infinity,
@@ -1055,20 +1062,11 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        arrived
-                            ? 'Your rider has arrived'
-                            : 'Jordan is on the way',
+                        '$_rider is on the way',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                         ),
-                      ),
-                    ),
-                    Text(
-                      arrived ? 'Arrived' : '12 min',
-                      style: const TextStyle(
-                        color: _blue,
-                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   ],
@@ -1076,9 +1074,7 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
                 const SizedBox(height: 14),
                 Text(
                   _trackingError ??
-                      (arrived
-                          ? 'Please meet your rider at the delivery address.'
-                          : 'Live location updates automatically every few seconds.'),
+                      'Live location updates automatically every few seconds.',
                   style: const TextStyle(color: Colors.black54),
                 ),
                 const SizedBox(height: 12),
@@ -1086,7 +1082,7 @@ class _LiveOrderTrackingScreenState extends State<LiveOrderTrackingScreen> {
                   children: [
                     const Icon(Icons.location_on_outlined, size: 18),
                     const SizedBox(width: 7),
-                    Text(widget.address),
+                    Expanded(child: Text(widget.address)),
                   ],
                 ),
               ],

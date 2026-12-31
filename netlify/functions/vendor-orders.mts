@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { orders } from "../../db/schema.js";
 import { listOrders, updateOrderStatus } from "../lib/orders.mjs";
 import { readVendorId } from "../lib/session.mjs";
@@ -36,10 +36,15 @@ export default async (req: Request, context: Context) => {
       return Response.json(await listOrders(eq(orders.vendorId, vendorId)));
     }
     if (req.method === "PATCH" && context.params.orderId) {
-      return await updateOrderStatus(
-        req,
-        and(eq(orders.id, context.params.orderId), eq(orders.vendorId, vendorId)),
-      );
+      const own = and(eq(orders.id, context.params.orderId), eq(orders.vendorId, vendorId));
+      const [order] = await listOrders(own);
+      if (order?.riderId) {
+        return Response.json(
+          { message: `${order.rider} is delivering this order, so its status can't be changed here.` },
+          { status: 409 },
+        );
+      }
+      return await updateOrderStatus(req, and(own, isNull(orders.riderId)));
     }
     return Response.json({ message: "Not found." }, { status: 404 });
   } catch (error) {

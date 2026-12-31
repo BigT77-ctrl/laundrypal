@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { adminSessions, customerSessions, vendors, vendorSessions } from "../../db/schema.js";
+import {
+  adminSessions,
+  customerSessions,
+  riders,
+  riderSessions,
+  vendors,
+  vendorSessions,
+} from "../../db/schema.js";
 
 export function hashToken(accessToken: string): string {
   return createHash("sha256").update(accessToken).digest("hex");
@@ -54,4 +61,23 @@ export async function readVendorId(req: Request): Promise<number | undefined> {
     )
     .limit(1);
   return session?.vendorId;
+}
+
+/** Returns the signed-in rider. Blocking a rider ends their access immediately. */
+export async function readRider(req: Request) {
+  const accessToken = readAccessToken(req);
+  if (!accessToken) return undefined;
+  const [rider] = await db
+    .select({ id: riders.id, fullName: riders.fullName, email: riders.email })
+    .from(riderSessions)
+    .innerJoin(riders, eq(riderSessions.riderId, riders.id))
+    .where(
+      and(
+        eq(riderSessions.tokenHash, hashToken(accessToken)),
+        gt(riderSessions.expiresAt, new Date()),
+        eq(riders.status, "approved"),
+      ),
+    )
+    .limit(1);
+  return rider;
 }

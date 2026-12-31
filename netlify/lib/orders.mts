@@ -1,8 +1,17 @@
 import { desc, eq, type SQL } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { customers, orders, vendors } from "../../db/schema.js";
+import { customers, orders, riders, settings, vendors } from "../../db/schema.js";
 
 export const ORDER_STATUSES = ["new", "confirmed", "washing", "ready", "picked_up", "delivered"];
+
+/** The statuses in which an order can have a rider. */
+const RIDER_STATUSES = ["ready", "picked_up", "delivered"];
+
+/** What a rider earns for each delivery, or null until an admin sets it. */
+export async function readRiderFee(): Promise<number | null> {
+  const [row] = await db.select({ riderFee: settings.riderFee }).from(settings).limit(1);
+  return row?.riderFee ?? null;
+}
 
 /** Orders, newest first, in the shape the admin and vendor apps display. */
 export async function listOrders(filter?: SQL) {
@@ -12,6 +21,8 @@ export async function listOrders(filter?: SQL) {
       customer: customers.fullName,
       vendorId: orders.vendorId,
       vendor: vendors.businessName,
+      riderId: orders.riderId,
+      rider: riders.fullName,
       service: orders.service,
       status: orders.status,
       address: orders.address,
@@ -23,6 +34,7 @@ export async function listOrders(filter?: SQL) {
     .from(orders)
     .innerJoin(customers, eq(orders.customerId, customers.id))
     .leftJoin(vendors, eq(orders.vendorId, vendors.id))
+    .leftJoin(riders, eq(orders.riderId, riders.id))
     .where(filter)
     .orderBy(desc(orders.createdAt));
   return rows.map((order) => ({
@@ -43,7 +55,14 @@ export async function updateOrderStatus(req: Request, filter: SQL | undefined): 
   }
   const [updated] = await db
     .update(orders)
-    .set({ status, updatedAt: new Date() })
+    .set({
+      status,
+      updatedAt: new Date(),
+      deliveredAt: status === "delivered" ? new Date() : null,
+      // An order sent back to the laundry no longer has a rider.
+      ...(!RIDER_STATUSES.includes(status) && { riderId: null, riderFee: null }),
+      ...(status !== "picked_up" && { riderLatitude: null, riderLongitude: null }),
+    })
     .where(filter)
     .returning({ id: orders.id });
   if (!updated) return Response.json({ message: "Order not found." }, { status: 404 });

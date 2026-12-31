@@ -11,6 +11,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _businessNameController = TextEditingController();
+  final _addressController = TextEditingController();
   late TextEditingController _emailController;
   late TextEditingController _passwordController;
   bool _obscurePassword = true;
@@ -26,6 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _businessNameController.dispose();
+    _addressController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -43,6 +45,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final created = await authService.registerVendor(
       _businessNameController.text.trim(),
+      _addressController.text.trim(),
       _emailController.text.trim(),
       _passwordController.text,
     );
@@ -97,6 +100,20 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       prefixIcon: const Icon(Icons.store),
+                    ),
+                    textCapitalization: TextCapitalization.words,
+                    enabled: !authService.isLoading,
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _addressController,
+                    decoration: InputDecoration(
+                      labelText: 'Address',
+                      helperText: 'Riders collect finished orders here',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      prefixIcon: const Icon(Icons.location_on),
                     ),
                     textCapitalization: TextCapitalization.words,
                     enabled: !authService.isLoading,
