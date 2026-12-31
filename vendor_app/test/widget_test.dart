@@ -1,39 +1,77 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:vendor_app/main.dart';
+import 'package:vendor_app/models/models.dart';
+import 'package:vendor_app/screens/dashboard_screen.dart';
+import 'package:vendor_app/services/auth_service.dart';
+import 'package:vendor_app/services/vendor_service.dart';
+
+class _FakeVendorService extends VendorService {
+  String? updatedStatus;
+
+  @override
+  List<Order> get orders => [
+    Order.fromJson({
+      'id': 'LP-2048',
+      'status': 'picked_up',
+      'total': 24.5,
+      'service': 'Wash & Fold',
+      'customer': 'Ada Obi',
+      'address': '1 Test St',
+      'updatedAt': '2026-10-16T19:32:10.971Z',
+    }),
+  ];
+
+  @override
+  Future<void> fetchDashboardSummary() async {}
+
+  @override
+  Future<void> fetchOrders() async {}
+
+  @override
+  Future<bool> updateOrderStatus(String orderId, String status) async {
+    updatedStatus = status;
+    return true;
+  }
+}
 
 void main() {
-  testWidgets('vendor dashboard loads and shows store metrics', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const LaundryPalVendorApp());
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-    expect(find.text('Good morning, BrightWash'), findsOneWidget);
-    expect(find.text('Today’s revenue'), findsOneWidget);
-    expect(find.text('Accepting orders'), findsOneWidget);
-  });
-
-  testWidgets('vendor can review orders', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const LaundryPalVendorApp());
-    await tester.tap(find.text('Orders').last);
+  testWidgets('signed-out vendors see the login screen', (tester) async {
+    await tester.pumpWidget(const VendorApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Your orders'), findsOneWidget);
-    expect(find.text('LP-2048 · Wash & Fold'), findsOneWidget);
-    expect(find.text('Accept order'), findsOneWidget);
+    expect(find.text('Vendor Login'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
+
+    await tester.tap(find.text('New laundry? Create an account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Business name'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
   });
 
-  testWidgets('vendor can open services and change service availability', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const LaundryPalVendorApp());
-    await tester.tap(find.text('Services').last);
+  testWidgets('vendors can review and update an order', (tester) async {
+    final vendorService = _FakeVendorService();
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => AuthService()),
+          ChangeNotifierProvider<VendorService>.value(value: vendorService),
+        ],
+        child: const MaterialApp(home: DashboardScreen()),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('Services & pricing'), findsOneWidget);
-    expect(find.text('Add service'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Dry Cleaning'), 250);
-    expect(find.text('Dry Cleaning'), findsOneWidget);
+    expect(find.text('Order #LP-2048'), findsOneWidget);
+    expect(find.text('Wash & Fold · NGN 24.50'), findsOneWidget);
+
+    await tester.tap(find.text('Delivered'));
+    await tester.pumpAndSettle();
+    expect(vendorService.updatedStatus, 'delivered');
+    expect(find.text('Order updated'), findsOneWidget);
   });
 }

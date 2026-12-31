@@ -1,0 +1,16 @@
+{
+  "name": "laundrypal-netlify",
+  "description": "Dependencies for the Netlify Functions that serve the customer app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@netlify/database": "^2.0.6",
+    "@netlify/functions": "^7.1.1",
+    "drizzle-orm": "1.0.0-beta.22"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "drizzle-kit": "1.0.0-beta.22",
+    "typescript": "^7.1.2"
+  }
+}

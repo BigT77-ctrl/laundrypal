@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 
 void main() {
   runApp(const LaundryPalRiderApp());
@@ -13,10 +16,11 @@ const _navy = Color(0xFF14243A);
 const _canvas = Color(0xFFF5F7FB);
 const _apiUrl = String.fromEnvironment(
   'API_URL',
-  defaultValue: 'http://localhost:3000',
+  defaultValue: 'http://localhost:8889', // netlify dev --port 8889
 );
 
-String _formatNgn(num amount) => 'NGN ${amount.toStringAsFixed(2)}';
+String _formatNgn(num amount) =>
+    'NGN ${NumberFormat('#,##0.00').format(amount)}';
 
 class LaundryPalRiderApp extends StatefulWidget {
   const LaundryPalRiderApp({super.key});
@@ -151,40 +155,11 @@ class _DriverAuthenticationApi {
   Future<_DriverSession> signIn({
     required String email,
     required String password,
-  }) => _authenticate(
-    '/auth/driver/login',
-    email: email,
-    password: password,
-    expectedStatusCode: 200,
-  );
-
-  Future<_DriverSession> register({
-    required String email,
-    required String password,
-  }) => _authenticate(
-    '/auth/driver/register',
-    email: email,
-    password: password,
-    expectedStatusCode: 201,
-  );
-
-  Future<_DriverSession> _authenticate(
-    String path, {
-    required String email,
-    required String password,
-    required int expectedStatusCode,
   }) async {
-    final response = await http.post(
-      Uri.parse('$_apiUrl$path'),
-      headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
-    );
-    final body = _decodeResponse(response);
-    if (response.statusCode != expectedStatusCode) {
-      throw _DriverAuthenticationException(
-        body['message'] as String? ?? 'Unable to complete this request.',
-      );
-    }
+    final body = await _post('/auth/rider/login', 200, {
+      'email': email,
+      'password': password,
+    });
     try {
       return _DriverSession(
         email: email.trim().toLowerCase(),
@@ -195,6 +170,36 @@ class _DriverAuthenticationApi {
         'The server returned an incomplete session. Please try again.',
       );
     }
+  }
+
+  /// Creates an account. It can sign in once LaundryPal has approved it.
+  Future<void> register({
+    required String fullName,
+    required String email,
+    required String password,
+  }) => _post('/auth/rider/register', 201, {
+    'fullName': fullName,
+    'email': email,
+    'password': password,
+  });
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    int expectedStatusCode,
+    Map<String, String> details,
+  ) async {
+    final response = await http.post(
+      Uri.parse('$_apiUrl$path'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode(details),
+    );
+    final body = _decodeResponse(response);
+    if (response.statusCode != expectedStatusCode) {
+      throw _DriverAuthenticationException(
+        body['message'] as String? ?? 'Unable to complete this request.',
+      );
+    }
+    return body;
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {
@@ -219,6 +224,7 @@ class _DriverLoginScreen extends StatefulWidget {
 
 class _DriverLoginScreenState extends State<_DriverLoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _api = _DriverAuthenticationApi();
@@ -228,6 +234,7 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
 
   @override
   void dispose() {
+    _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -237,20 +244,28 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _submitting = true);
     try {
-      final session = _isRegistration
-          ? await _api.register(
-              email: _emailController.text,
-              password: _passwordController.text,
-            )
-          : await _api.signIn(
-              email: _emailController.text,
-              password: _passwordController.text,
-            );
+      if (_isRegistration) {
+        await _api.register(
+          fullName: _nameController.text,
+          email: _emailController.text,
+          password: _passwordController.text,
+        );
+        _passwordController.clear();
+        if (mounted) setState(() => _isRegistration = false);
+        _showMessage(
+          'Account created. You can sign in once LaundryPal has approved it.',
+        );
+        return;
+      }
+      final session = await _api.signIn(
+        email: _emailController.text,
+        password: _passwordController.text,
+      );
       await widget.onAuthenticated(session);
     } on _DriverAuthenticationException catch (error) {
-      _showError(error.message);
+      _showMessage(error.message);
     } on http.ClientException {
-      _showError(
+      _showMessage(
         'Unable to reach LaundryPal. Check your connection and try again.',
       );
     } finally {
@@ -258,7 +273,7 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
     }
   }
 
-  void _showError(String message) {
+  void _showMessage(String message) {
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
@@ -269,8 +284,8 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
   Widget build(BuildContext context) {
     final title = _isRegistration ? 'Create driver account' : 'Driver sign in';
     final subtitle = _isRegistration
-        ? 'Create your account to manage assigned pickups and deliveries.'
-        : 'Sign in to manage your assigned pickups and deliveries.';
+        ? 'Create your account to start delivering. LaundryPal approves new riders.'
+        : 'Sign in to find and manage your deliveries.';
 
     return Scaffold(
       body: SafeArea(
@@ -326,6 +341,23 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
                             },
                     ),
                     const SizedBox(height: 24),
+                    if (_isRegistration) ...[
+                      TextFormField(
+                        controller: _nameController,
+                        textCapitalization: TextCapitalization.words,
+                        autofillHints: const [AutofillHints.name],
+                        decoration: const InputDecoration(
+                          labelText: 'Full name',
+                          prefixIcon: Icon(Icons.person_outline),
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) =>
+                            value == null || value.trim().length < 2
+                            ? 'Enter your full name.'
+                            : null,
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     TextFormField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
@@ -407,66 +439,125 @@ class _DriverLoginScreenState extends State<_DriverLoginScreen> {
   }
 }
 
-enum DeliveryState { available, pickedUp, delivered }
+enum DeliveryState { available, accepted, pickedUp, delivered }
 
 extension DeliveryStateDetails on DeliveryState {
   String get label => switch (this) {
     DeliveryState.available => 'Ready for pickup',
+    DeliveryState.accepted => 'Collect from laundry',
     DeliveryState.pickedUp => 'Out for delivery',
     DeliveryState.delivered => 'Delivered',
   };
 
   String get action => switch (this) {
-    DeliveryState.available => 'Accept pickup',
+    DeliveryState.available => 'Accept delivery',
+    DeliveryState.accepted => 'Mark collected',
     DeliveryState.pickedUp => 'Mark delivered',
     DeliveryState.delivered => 'Completed',
   };
 
   Color get color => switch (this) {
     DeliveryState.available => const Color(0xFFB96A0A),
+    DeliveryState.accepted => const Color(0xFF6D3FC0),
     DeliveryState.pickedUp => _blue,
     DeliveryState.delivered => const Color(0xFF16805B),
   };
 
   Color get background => switch (this) {
     DeliveryState.available => const Color(0xFFFFF3DE),
+    DeliveryState.accepted => const Color(0xFFF1EAFE),
     DeliveryState.pickedUp => const Color(0xFFEAF0FF),
     DeliveryState.delivered => const Color(0xFFE7F7F0),
   };
 }
 
 class Delivery {
-  Delivery({
+  const Delivery({
     required this.id,
     required this.customer,
+    required this.customerPhone,
     required this.address,
-    required this.time,
-    required this.items,
+    required this.laundry,
+    required this.laundryAddress,
+    required this.service,
     required this.fee,
+    required this.deliveredAt,
     required this.state,
   });
 
   final String id;
-  final String customer;
+
+  /// Only known once the rider has accepted the order.
+  final String? customer;
+  final String? customerPhone;
   final String address;
-  final String time;
-  final String items;
-  final double fee;
-  DeliveryState state;
+  final String? laundry;
+  final String? laundryAddress;
+  final String service;
+
+  /// What the rider earns, or null until LaundryPal has set the fee.
+  final num? fee;
+  final DateTime? deliveredAt;
+  final DeliveryState state;
 
   factory Delivery.fromApi(Map<String, dynamic> json) {
+    final deliveredAt = json['deliveredAt'] as String?;
     return Delivery(
       id: json['id'] as String,
-      customer: json['customer'] as String,
+      customer: json['customer'] as String?,
+      customerPhone: json['customerPhone'] as String?,
       address: json['address'] as String,
-      time: json['pickupWindow'] as String,
-      items: json['items'] as String,
-      fee: (json['total'] as num).toDouble(),
+      laundry: json['laundry'] as String?,
+      laundryAddress: json['laundryAddress'] as String?,
+      service: json['service'] as String,
+      fee: json['fee'] as num?,
+      deliveredAt: deliveredAt == null
+          ? null
+          : DateTime.parse(deliveredAt).toLocal(),
       state: switch (json['status']) {
         'picked_up' => DeliveryState.pickedUp,
         'delivered' => DeliveryState.delivered,
-        _ => DeliveryState.available,
+        _ =>
+          json['riderId'] == null
+              ? DeliveryState.available
+              : DeliveryState.accepted,
       },
+    );
+  }
+}
+
+class _RiderTasks {
+  const _RiderTasks({
+    required this.riderName,
+    required this.fee,
+    required this.available,
+    required this.active,
+    required this.delivered,
+    required this.earnedToday,
+    required this.earnedThisWeek,
+  });
+
+  final String riderName;
+  final num? fee;
+  final List<Delivery> available;
+  final List<Delivery> active;
+  final List<Delivery> delivered;
+  final num earnedToday;
+  final num earnedThisWeek;
+
+  factory _RiderTasks.fromApi(Map<String, dynamic> json) {
+    List<Delivery> deliveries(String key) => (json[key] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .map(Delivery.fromApi)
+        .toList();
+    return _RiderTasks(
+      riderName: json['rider'] as String,
+      fee: json['fee'] as num?,
+      available: deliveries('available'),
+      active: deliveries('active'),
+      delivered: deliveries('delivered'),
+      earnedToday: json['earnedToday'] as num,
+      earnedThisWeek: json['earnedThisWeek'] as num,
     );
   }
 }
@@ -484,117 +575,206 @@ class _RiderHome extends StatefulWidget {
 class _RiderHomeState extends State<_RiderHome> {
   int _selectedTab = 0;
   bool _isOnline = true;
-  List<Delivery> _deliveries = [
-    Delivery(
-      id: 'LP-2048',
-      customer: 'Olivia Martin',
-      address: '148 Willow Street',
-      time: 'Pickup by 2:30 PM',
-      items: 'Wash & Fold · 4.2 kg',
-      fee: 6.50,
-      state: DeliveryState.available,
-    ),
-    Delivery(
-      id: 'LP-2045',
-      customer: 'Noah Williams',
-      address: '72 Garden Avenue',
-      time: 'Deliver by 1:00 PM',
-      items: 'Wash & Fold · 3.1 kg',
-      fee: 5.75,
-      state: DeliveryState.pickedUp,
-    ),
-    Delivery(
-      id: 'LP-2041',
-      customer: 'Mia Thompson',
-      address: '21 Park Lane',
-      time: 'Delivered at 10:24 AM',
-      items: 'Dry Cleaning · 2 garments',
-      fee: 7.00,
-      state: DeliveryState.delivered,
-    ),
-  ];
+  _RiderTasks? _tasks;
+  String? _loadError;
+  String? _locationProblem;
+  var _sharingLocation = false;
+
+  /// Orders with a change on its way to the server.
+  final _busy = <String>{};
+
+  Timer? _refreshTimer;
+  Timer? _locationTimer;
 
   @override
   void initState() {
     super.initState();
-    _loadDeliveries();
-  }
-
-  Future<void> _loadDeliveries() async {
-    try {
-      final response = await http.get(
-        Uri.parse('$_apiUrl/orders?role=rider'),
-        headers: {'Authorization': 'Bearer ${widget.session.accessToken}'},
-      );
-      if (response.statusCode != 200) {
-        throw FormatException(
-          'Tasks are unavailable (${response.statusCode}).',
-        );
-      }
-      final deliveries = (jsonDecode(response.body) as List<dynamic>)
-          .cast<Map<String, dynamic>>()
-          .map(Delivery.fromApi)
-          .toList();
-      if (mounted) setState(() => _deliveries = deliveries);
-    } on Exception catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not load tasks: $error')));
-    }
-  }
-
-  List<Delivery> get _activeDeliveries => _deliveries
-      .where((delivery) => delivery.state != DeliveryState.delivered)
-      .toList();
-
-  Future<void> _advanceDelivery(Delivery delivery) async {
-    if (delivery.state == DeliveryState.delivered) {
-      return;
-    }
-    final next = delivery.state == DeliveryState.available
-        ? DeliveryState.pickedUp
-        : DeliveryState.delivered;
-    try {
-      final response = await http.patch(
-        Uri.parse('$_apiUrl/orders/${delivery.id}/status'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ${widget.session.accessToken}',
-        },
-        body: jsonEncode({
-          'status': next == DeliveryState.pickedUp ? 'picked_up' : 'delivered',
-        }),
-      );
-      if (response.statusCode != 200) {
-        throw FormatException('Task update failed (${response.statusCode}).');
-      }
-      if (!mounted) return;
-      setState(() => delivery.state = next);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${delivery.id} is now ${next.label.toLowerCase()}.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } on Exception catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not update ${delivery.id}: $error')),
-      );
-    }
+    _loadTasks();
+    // New deliveries appear, and taken ones go, without the rider refreshing.
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _loadTasks(),
+    );
+    _locationTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _shareLocation(),
+    );
   }
 
   @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _locationTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Sends a request with the rider's session. Throws a [FormatException] with
+  /// a message for the rider if the server refuses it.
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final request = http.Request(method, Uri.parse('$_apiUrl$path'));
+    request.headers['Authorization'] = 'Bearer ${widget.session.accessToken}';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+    final response = await http.Response.fromStream(await request.send());
+    if (response.statusCode == 401 && mounted) {
+      _showMessage('Your session has ended. Please sign in again.');
+      await widget.onSignOut();
+    }
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) {
+      throw FormatException(
+        json['message'] as String? ?? 'Something went wrong. Please try again.',
+      );
+    }
+    return json;
+  }
+
+  String _describe(Exception error) => error is FormatException
+      ? error.message
+      : 'Unable to reach LaundryPal. Check your connection and try again.';
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Future<void> _loadTasks() async {
+    try {
+      final tasks = _RiderTasks.fromApi(await _send('GET', '/rider/tasks'));
+      if (!mounted) return;
+      setState(() {
+        _tasks = tasks;
+        _loadError = null;
+      });
+      _shareLocation();
+    } on Exception catch (error) {
+      if (mounted) setState(() => _loadError = _describe(error));
+    }
+  }
+
+  /// Runs a change to an order, then shows the result and the updated tasks.
+  Future<void> _change(
+    Delivery delivery,
+    String done,
+    Future<void> Function(String path) request,
+  ) async {
+    if (!_busy.add(delivery.id)) return;
+    setState(() {});
+    String message;
+    try {
+      await request('/rider/orders/${Uri.encodeComponent(delivery.id)}');
+      message = done;
+    } on Exception catch (error) {
+      message = _describe(error);
+    }
+    if (!mounted) return;
+    await _loadTasks();
+    if (!mounted) return;
+    setState(() => _busy.remove(delivery.id));
+    _showMessage(message);
+  }
+
+  Future<void> _advanceDelivery(Delivery delivery) {
+    final id = delivery.id;
+    return switch (delivery.state) {
+      DeliveryState.available => _change(
+        delivery,
+        '$id is yours. Collect it from the laundry.',
+        (path) => _send('POST', '$path/accept'),
+      ),
+      DeliveryState.accepted => _change(
+        delivery,
+        '$id is out for delivery.',
+        (path) => _send('PATCH', '$path/status', {'status': 'picked_up'}),
+      ),
+      DeliveryState.pickedUp => _change(
+        delivery,
+        '$id is delivered.',
+        (path) => _send('PATCH', '$path/status', {'status': 'delivered'}),
+      ),
+      DeliveryState.delivered => Future.value(),
+    };
+  }
+
+  Future<void> _giveBack(Delivery delivery) => _change(
+    delivery,
+    '${delivery.id} is available to other riders again.',
+    (path) => _send('POST', '$path/give-back'),
+  );
+
+  /// Lets customers follow their order, only while the rider is carrying one.
+  Future<void> _shareLocation() async {
+    final carrying =
+        _tasks?.active.any((task) => task.state == DeliveryState.pickedUp) ??
+        false;
+    if (!carrying || _sharingLocation) return;
+    _sharingLocation = true;
+    String? problem;
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        problem =
+            'Location is off. Allow it for LaundryPal so your customer can follow the delivery.';
+      } else {
+        final position = await Geolocator.getCurrentPosition(
+          timeLimit: const Duration(seconds: 12),
+        );
+        await _send('PUT', '/rider/location', {
+          'latitude': position.latitude,
+          'longitude': position.longitude,
+        });
+      }
+    } catch (_) {
+      problem = 'Your location could not be shared. Trying again shortly.';
+    } finally {
+      _sharingLocation = false;
+    }
+    if (mounted && problem != _locationProblem) {
+      setState(() => _locationProblem = problem);
+    }
+  }
+
+  List<Delivery> get _active => _tasks?.active ?? const [];
+
+  List<Delivery> get _available =>
+      _isOnline ? _tasks?.available ?? const [] : const [];
+
+  bool get _isCarrying =>
+      _active.any((task) => task.state == DeliveryState.pickedUp);
+
+  @override
   Widget build(BuildContext context) {
-    final pages = [
-      _dashboard(),
-      _deliveriesPage(),
-      _earningsPage(),
-      _profilePage(),
-    ];
+    final tasks = _tasks;
     return Scaffold(
-      body: SafeArea(child: pages[_selectedTab]),
+      body: SafeArea(
+        child: tasks == null
+            ? _loadingPage()
+            : RefreshIndicator(
+                onRefresh: _loadTasks,
+                child: switch (_selectedTab) {
+                  0 => _dashboard(tasks),
+                  1 => _deliveriesPage(tasks),
+                  2 => _earningsPage(tasks),
+                  _ => _profilePage(tasks),
+                },
+              ),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedTab,
         onDestinationSelected: (index) => setState(() => _selectedTab = index),
@@ -624,109 +804,153 @@ class _RiderHomeState extends State<_RiderHome> {
     );
   }
 
-  Widget _dashboard() {
+  Widget _loadingPage() {
+    final error = _loadError;
+    if (error == null) return const Center(child: CircularProgressIndicator());
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 42, color: _blue),
+            const SizedBox(height: 12),
+            Text(error, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _loadTasks, child: const Text('Try again')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _page(List<Widget> children) {
+    final problem = _loadError ?? (_isCarrying ? _locationProblem : null);
     return ListView(
+      key: ValueKey(_selectedTab), // Each tab opens at its top.
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          children: [
-            const CircleAvatar(
-              radius: 24,
-              backgroundColor: _blue,
-              child: Icon(Icons.local_shipping_outlined, color: Colors.white),
+        if (problem != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF3DE),
+              borderRadius: BorderRadius.circular(14),
             ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Good afternoon, Jordan',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: _navy,
-                    ),
-                  ),
-                  Text(
-                    'Ready for your next delivery?',
-                    style: TextStyle(color: Colors.black54),
-                  ),
-                ],
-              ),
+            child: Text(
+              problem,
+              style: const TextStyle(color: Color(0xFF7A4705)),
             ),
-            Switch(
+          ),
+        ...children,
+      ],
+    );
+  }
+
+  Widget _heading(String text, {double size = 18}) => Text(
+    text,
+    style: TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.bold,
+      color: _navy,
+    ),
+  );
+
+  Widget _dashboard(_RiderTasks tasks) {
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? 'Good morning'
+        : hour < 17
+        ? 'Good afternoon'
+        : 'Good evening';
+    final next = _active.firstOrNull ?? _available.firstOrNull;
+    return _page([
+      Row(
+        children: [
+          const CircleAvatar(
+            radius: 24,
+            backgroundColor: _blue,
+            child: Icon(Icons.local_shipping_outlined, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _heading(
+                  '$greeting, ${tasks.riderName.split(' ').first}',
+                  size: 20,
+                ),
+                Text(
+                  _active.isEmpty
+                      ? 'Ready for your next delivery?'
+                      : 'You have a delivery to finish.',
+                  style: const TextStyle(color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+          Semantics(
+            label: 'Available for new deliveries',
+            child: Switch(
               value: _isOnline,
               activeTrackColor: const Color(0xFFB9D1FF),
               activeThumbColor: _blue,
               onChanged: (value) => setState(() => _isOnline = value),
             ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        _statusCard(),
-        const SizedBox(height: 24),
-        const Text(
-          'Today at a glance',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: _navy,
           ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _metricCard(
-                '$_activeTaskCount',
-                'Active tasks',
-                Icons.assignment_outlined,
-              ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      _statusCard(),
+      const SizedBox(height: 24),
+      _heading('Today at a glance'),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: _metricCard(
+              '${_active.length}',
+              'Active tasks',
+              Icons.assignment_outlined,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _metricCard(
-                'NGN 19.25',
-                'Earnings',
-                Icons.payments_outlined,
-              ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _metricCard(
+              _formatNgn(tasks.earnedToday),
+              'Earned today',
+              Icons.payments_outlined,
             ),
-          ],
-        ),
-        const SizedBox(height: 28),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Next task',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: _navy,
-              ),
-            ),
-            TextButton(
-              onPressed: () => setState(() => _selectedTab = 1),
-              child: const Text('View all'),
-            ),
-          ],
-        ),
-        if (_activeDeliveries.isEmpty)
-          const _EmptyTasks()
-        else
-          _deliveryCard(_activeDeliveries.first),
-      ],
-    );
+          ),
+        ],
+      ),
+      const SizedBox(height: 28),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _heading('Next task'),
+          TextButton(
+            onPressed: () => setState(() => _selectedTab = 1),
+            child: const Text('View all'),
+          ),
+        ],
+      ),
+      if (next == null) const _EmptyTasks() else _deliveryCard(next),
+    ]);
   }
 
-  int get _activeTaskCount => _activeDeliveries.length;
-
   Widget _statusCard() {
+    final count = _available.length;
     final status = _isOnline ? 'You are online' : 'You are offline';
-    final detail = _isOnline
-        ? 'New pickup tasks will appear here.'
-        : 'Turn on availability to receive tasks.';
+    final detail = !_isOnline
+        ? 'Switch on to see new deliveries.'
+        : count == 0
+        ? 'New deliveries will appear here.'
+        : count == 1
+        ? '1 delivery is waiting for a rider.'
+        : '$count deliveries are waiting for a rider.';
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -775,12 +999,15 @@ class _RiderHomeState extends State<_RiderHome> {
         children: [
           Icon(icon, color: _blue),
           const SizedBox(height: 14),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.bold,
-              color: _navy,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.bold,
+                color: _navy,
+              ),
             ),
           ),
           Text(label, style: const TextStyle(color: Colors.black54)),
@@ -789,36 +1016,46 @@ class _RiderHomeState extends State<_RiderHome> {
     );
   }
 
-  Widget _deliveriesPage() {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Your tasks',
-          style: TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
-            color: _navy,
-          ),
+  Widget _deliveriesPage(_RiderTasks tasks) {
+    List<Widget> cards(List<Delivery> deliveries) => [
+      for (final delivery in deliveries)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _deliveryCard(delivery),
         ),
-        const SizedBox(height: 4),
-        const Text(
-          'Manage pickups and deliveries for today.',
-          style: TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 20),
-        ..._deliveries.map(
-          (delivery) => Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _deliveryCard(delivery),
-          ),
-        ),
+    ];
+    return _page([
+      _heading('Your tasks', size: 26),
+      const SizedBox(height: 4),
+      const Text(
+        'Collect from the laundry, then deliver to the customer.',
+        style: TextStyle(color: Colors.black54),
+      ),
+      const SizedBox(height: 20),
+      if (_active.isEmpty && _available.isEmpty) const _EmptyTasks(),
+      if (_active.isNotEmpty) ...[
+        _heading('In progress'),
+        const SizedBox(height: 12),
+        ...cards(_active),
+        const SizedBox(height: 12),
       ],
-    );
+      if (_available.isNotEmpty) ...[
+        _heading('Available deliveries'),
+        const SizedBox(height: 12),
+        ...cards(_available),
+      ],
+    ]);
   }
 
   Widget _deliveryCard(Delivery delivery) {
+    final fee = delivery.fee;
+    final busy = _busy.contains(delivery.id);
+    final laundry = [
+      delivery.laundry ?? 'Laundry not assigned',
+      ?delivery.laundryAddress,
+    ].join(' · ');
     return Container(
+      key: ValueKey(delivery.id),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -843,36 +1080,29 @@ class _RiderHomeState extends State<_RiderHome> {
             ],
           ),
           const SizedBox(height: 14),
-          Text(
-            delivery.customer,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: _navy,
-            ),
-          ),
+          _heading(delivery.customer ?? delivery.service),
           const SizedBox(height: 5),
-          _detail(Icons.location_on_outlined, delivery.address),
-          _detail(Icons.schedule_outlined, delivery.time),
-          _detail(Icons.local_laundry_service_outlined, delivery.items),
+          _detail(Icons.storefront_outlined, 'From $laundry'),
+          _detail(Icons.location_on_outlined, 'To ${delivery.address}'),
+          if (delivery.customerPhone case final phone?)
+            _detail(Icons.phone_outlined, phone),
+          if (delivery.customer != null)
+            _detail(Icons.local_laundry_service_outlined, delivery.service),
           const SizedBox(height: 14),
-          Row(
+          _heading(fee == null ? 'Fee not set yet' : 'You earn ${_formatNgn(fee)}'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Text(
-                _formatNgn(delivery.fee),
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: _navy,
-                ),
+              FilledButton(
+                onPressed: busy ? null : () => _advanceDelivery(delivery),
+                child: Text(delivery.state.action),
               ),
-              const Spacer(),
-              if (delivery.state != DeliveryState.delivered)
-                FilledButton(
-                  onPressed: _isOnline
-                      ? () => _advanceDelivery(delivery)
-                      : null,
-                  child: Text(delivery.state.action),
+              if (delivery.state == DeliveryState.accepted)
+                TextButton(
+                  onPressed: busy ? null : () => _giveBack(delivery),
+                  child: const Text('Give back'),
                 ),
             ],
           ),
@@ -903,73 +1133,70 @@ class _RiderHomeState extends State<_RiderHome> {
     return Padding(
       padding: const EdgeInsets.only(top: 7),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: const Color(0xFF778397), size: 18),
           const SizedBox(width: 8),
-          Text(text, style: const TextStyle(color: Colors.black54)),
+          Expanded(
+            // Lets riders copy an address or phone number.
+            child: SelectionArea(
+              child: Text(text, style: const TextStyle(color: Colors.black54)),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _earningsPage() {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Earnings',
-          style: TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
-            color: _navy,
-          ),
+  Widget _earningsPage(_RiderTasks tasks) {
+    final fee = tasks.fee;
+    return _page([
+      _heading('Earnings', size: 26),
+      const SizedBox(height: 20),
+      Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: _navy,
+          borderRadius: BorderRadius.circular(20),
         ),
-        const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: _navy,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('This week', style: TextStyle(color: Colors.white70)),
-              SizedBox(height: 6),
-              Text(
-                'NGN 184.50',
-                style: TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('This week', style: TextStyle(color: Colors.white70)),
+            const SizedBox(height: 6),
+            Text(
+              _formatNgn(tasks.earnedThisWeek),
+              style: const TextStyle(
+                fontSize: 34,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
               ),
-              SizedBox(height: 8),
-              Text(
-                'Next payout: Friday, 18 Oct',
-                style: TextStyle(color: Colors.white),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              fee == null
+                  ? 'LaundryPal has not set the delivery fee yet.'
+                  : '${_formatNgn(fee)} for each delivery',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ],
         ),
-        const SizedBox(height: 24),
+      ),
+      const SizedBox(height: 24),
+      _heading('Recent deliveries'),
+      const SizedBox(height: 12),
+      if (tasks.delivered.isEmpty)
         const Text(
-          'Today',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: _navy,
-          ),
+          'Your finished deliveries will appear here.',
+          style: TextStyle(color: Colors.black54),
         ),
-        const SizedBox(height: 12),
-        _earningsRow('LP-2041', 'Delivered', 'NGN 7.00'),
-        _earningsRow('LP-2039', 'Delivered', 'NGN 5.75'),
-        _earningsRow('LP-2036', 'Delivered', 'NGN 6.50'),
-      ],
-    );
+      for (final delivery in tasks.delivered) _earningsRow(delivery),
+    ]);
   }
 
-  Widget _earningsRow(String order, String status, String amount) {
+  Widget _earningsRow(Delivery delivery) {
+    final fee = delivery.fee;
+    final deliveredAt = delivery.deliveredAt;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(16),
@@ -986,15 +1213,20 @@ class _RiderHomeState extends State<_RiderHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  order,
+                  delivery.id,
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                Text(status, style: const TextStyle(color: Colors.black54)),
+                Text(
+                  deliveredAt == null
+                      ? 'Delivered'
+                      : 'Delivered ${DateFormat('d MMM, h:mm a').format(deliveredAt)}',
+                  style: const TextStyle(color: Colors.black54),
+                ),
               ],
             ),
           ),
           Text(
-            amount,
+            fee == null ? 'Not set yet' : _formatNgn(fee),
             style: const TextStyle(fontWeight: FontWeight.bold, color: _navy),
           ),
         ],
@@ -1002,67 +1234,44 @@ class _RiderHomeState extends State<_RiderHome> {
     );
   }
 
-  Widget _profilePage() {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Profile',
-          style: TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
-            color: _navy,
-          ),
+  Widget _profilePage(_RiderTasks tasks) {
+    final fee = tasks.fee;
+    return _page([
+      _heading('Profile', size: 26),
+      const SizedBox(height: 24),
+      const Center(
+        child: CircleAvatar(
+          radius: 42,
+          backgroundColor: _blue,
+          child: Icon(Icons.person, size: 48, color: Colors.white),
         ),
-        const SizedBox(height: 24),
-        const Center(
-          child: CircleAvatar(
-            radius: 42,
-            backgroundColor: _blue,
-            child: Icon(Icons.person, size: 48, color: Colors.white),
-          ),
+      ),
+      const SizedBox(height: 12),
+      Center(child: _heading(tasks.riderName, size: 21)),
+      Center(
+        child: Text(
+          widget.session.email,
+          style: const TextStyle(color: Colors.black54),
         ),
-        const SizedBox(height: 12),
-        Center(
-          child: Text(
-            widget.session.email,
-            style: const TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.bold,
-              color: _navy,
-            ),
-          ),
-        ),
-        const Center(
-          child: Text(
-            'Rider partner since 2025',
-            style: TextStyle(color: Colors.black54),
-          ),
-        ),
-        const SizedBox(height: 28),
-        _profileOption(
-          Icons.directions_bike_outlined,
-          'Vehicle',
-          'Bicycle · BK-3021',
-        ),
-        _profileOption(
-          Icons.support_agent_outlined,
-          'Help & support',
-          'Get assistance with a task',
-        ),
-        _profileOption(
-          Icons.settings_outlined,
-          'Settings',
-          'Notifications and preferences',
-        ),
-        _profileOption(
-          Icons.logout,
-          'Sign out',
-          'End this driver session',
-          onTap: widget.onSignOut,
-        ),
-      ],
-    );
+      ),
+      const SizedBox(height: 28),
+      _profileOption(
+        Icons.payments_outlined,
+        'Delivery fee',
+        fee == null ? 'Not set yet' : '${_formatNgn(fee)} for each delivery',
+      ),
+      _profileOption(
+        Icons.my_location_outlined,
+        'Location sharing',
+        'Only while you are carrying an order and this app is open',
+      ),
+      _profileOption(
+        Icons.logout,
+        'Sign out',
+        'End this driver session',
+        onTap: widget.onSignOut,
+      ),
+    ]);
   }
 
   Widget _profileOption(
@@ -1081,7 +1290,7 @@ class _RiderHomeState extends State<_RiderHome> {
         leading: Icon(icon, color: _blue),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: onTap == null ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
     );

@@ -11,7 +11,7 @@ void main() async {
 }
 
 class VendorApp extends StatelessWidget {
-  const VendorApp({Key? key}) : super(key: key);
+  const VendorApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +34,7 @@ class VendorApp extends StatelessWidget {
 
 /// Wrapper to handle authentication state
 class AuthWrapper extends StatefulWidget {
-  const AuthWrapper({Key? key}) : super(key: key);
+  const AuthWrapper({super.key});
 
   @override
   State<AuthWrapper> createState() => _AuthWrapperState();

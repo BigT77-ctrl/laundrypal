@@ -17,8 +17,8 @@ export class AdminController {
   }
 
   @Get('summary')
-  getSummary(): Record<string, any> {
-    return this.adminService.getSummary();
+  getSummary() {
+    return this.ordersService.getSummary();
   }
 
   @Get('metrics')

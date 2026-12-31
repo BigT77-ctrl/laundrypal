@@ -100,6 +100,11 @@ class _AdminAccessState extends State<_AdminAccess> {
     if (mounted) setState(() => _accessToken = accessToken);
   }
 
+  Future<void> _endSession() async {
+    await _sessionStore.clear();
+    if (mounted) setState(() => _accessToken = null);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_restoringSession) {
@@ -108,7 +113,10 @@ class _AdminAccessState extends State<_AdminAccess> {
     if (_accessToken == null) {
       return _AdminSignIn(onAuthenticated: _startSession);
     }
-    return AdminDashboard(accessToken: _accessToken!);
+    return AdminDashboard(
+      accessToken: _accessToken!,
+      onSignOut: _endSession,
+    );
   }
 }
 
@@ -146,6 +154,9 @@ class _AdminSignInState extends State<_AdminSignIn> {
           'password': _passwordController.text,
         }),
       );
+      if (response.statusCode == 401) {
+        throw const FormatException('Wrong email or password.');
+      }
       if (response.statusCode != 200) {
         throw FormatException('Sign-in failed (${response.statusCode}).');
       }
@@ -248,9 +259,14 @@ class _AdminSignInState extends State<_AdminSignIn> {
 }
 
 class AdminDashboard extends StatefulWidget {
-  const AdminDashboard({super.key, required this.accessToken});
+  const AdminDashboard({
+    super.key,
+    required this.accessToken,
+    required this.onSignOut,
+  });
 
   final String accessToken;
+  final Future<void> Function() onSignOut;
 
   @override
   State<AdminDashboard> createState() => _AdminDashboardState();
@@ -264,6 +280,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       Uri.parse('$_apiUrl/admin/summary'),
       headers: {'Authorization': 'Bearer ${widget.accessToken}'},
     );
+    if (response.statusCode == 401) await widget.onSignOut();
     if (response.statusCode != 200) {
       throw FormatException(
         'Dashboard is unavailable (${response.statusCode}).',
@@ -273,8 +290,38 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _summary = _loadSummary());
+    setState(() {
+      _summary = _loadSummary();
+    });
     await _summary;
+  }
+
+  Future<void> _update(String path, Map<String, dynamic> change) async {
+    String? problem;
+    try {
+      final response = await http.patch(
+        Uri.parse('$_apiUrl$path'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.accessToken}',
+        },
+        body: jsonEncode(change),
+      );
+      if (response.statusCode == 401) return await widget.onSignOut();
+      if (response.statusCode != 200) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        problem = body['message'] as String?;
+      }
+    } on Exception {
+      problem = 'Unable to save. Check your connection and try again.';
+    }
+    if (!mounted) return;
+    if (problem != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(problem)));
+    }
+    await _refresh();
   }
 
   @override
@@ -300,6 +347,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   return _DashboardContent(
                     summary: snapshot.data!,
                     onRefresh: _refresh,
+                    onUpdate: _update,
+                    onSignOut: widget.onSignOut,
                   );
                 },
               ),
@@ -311,15 +360,29 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 }
 
+typedef _UpdateRecord =
+    Future<void> Function(String path, Map<String, dynamic> change);
+
 class _DashboardContent extends StatelessWidget {
-  const _DashboardContent({required this.summary, required this.onRefresh});
+  const _DashboardContent({
+    required this.summary,
+    required this.onRefresh,
+    required this.onUpdate,
+    required this.onSignOut,
+  });
 
   final Map<String, dynamic> summary;
   final Future<void> Function() onRefresh;
+  final _UpdateRecord onUpdate;
+  final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
     final orders = (summary['orders'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    final vendors = (summary['vendors'] as List<dynamic>? ?? const [])
+        .cast<Map<String, dynamic>>();
+    final riders = (summary['riders'] as List<dynamic>? ?? const [])
         .cast<Map<String, dynamic>>();
     final totalOrders = summary['totalOrders'] as num;
     final activeOrders = summary['activeOrders'] as num;
@@ -343,7 +406,11 @@ class _DashboardContent extends StatelessWidget {
               40,
             ),
             children: [
-              _Header(compact: compact, onRefresh: onRefresh),
+              _Header(
+                compact: compact,
+                onRefresh: onRefresh,
+                onSignOut: onSignOut,
+              ),
               const SizedBox(height: 30),
               _OperationsBanner(
                 activeOrders: activeOrders,
@@ -422,7 +489,36 @@ class _DashboardContent extends StatelessWidget {
                 },
               ),
               const SizedBox(height: 28),
-              _OrdersCard(orders: orders),
+              _OrdersCard(
+                orders: orders,
+                vendors: vendors,
+                riders: riders,
+                onUpdate: onUpdate,
+              ),
+              const SizedBox(height: 28),
+              _AccountsCard(
+                title: 'Vendors',
+                subtitle: 'Approve laundries before they can sign in.',
+                emptyText: 'No vendors have signed up yet.',
+                accounts: vendors,
+                nameField: 'businessName',
+                path: '/admin/vendors',
+                onUpdate: onUpdate,
+              ),
+              const SizedBox(height: 28),
+              _AccountsCard(
+                title: 'Riders',
+                subtitle: 'Approve riders before they can accept deliveries.',
+                emptyText: 'No riders have signed up yet.',
+                accounts: riders,
+                nameField: 'fullName',
+                path: '/admin/riders',
+                onUpdate: onUpdate,
+                header: _RiderFee(
+                  fee: summary['riderFee'] as num?,
+                  onUpdate: onUpdate,
+                ),
+              ),
             ],
           );
         },
@@ -485,7 +581,6 @@ class _Sidebar extends StatelessWidget {
               const _NavItem(
                 icon: Icons.receipt_long_outlined,
                 label: 'Orders',
-                badge: '12',
               ),
               const _NavItem(
                 icon: Icons.storefront_outlined,
@@ -558,10 +653,15 @@ class _Sidebar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.compact, required this.onRefresh});
+  const _Header({
+    required this.compact,
+    required this.onRefresh,
+    required this.onSignOut,
+  });
 
   final bool compact;
   final Future<void> Function() onRefresh;
+  final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -629,6 +729,17 @@ class _Header extends StatelessWidget {
             side: const BorderSide(color: _border),
           ),
         ),
+        const SizedBox(width: 8),
+        IconButton(
+          onPressed: onSignOut,
+          tooltip: 'Sign out',
+          icon: const Icon(Icons.logout_rounded),
+          style: IconButton.styleFrom(
+            foregroundColor: _navy,
+            backgroundColor: Colors.white,
+            side: const BorderSide(color: _border),
+          ),
+        ),
       ],
     );
     if (compact) {
@@ -638,8 +749,11 @@ class _Header extends StatelessWidget {
       );
     }
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [heading, actions],
+      children: [
+        Expanded(child: heading),
+        const SizedBox(width: 20),
+        actions,
+      ],
     );
   }
 }
@@ -1007,9 +1121,17 @@ class _QueueItem extends StatelessWidget {
 }
 
 class _OrdersCard extends StatelessWidget {
-  const _OrdersCard({required this.orders});
+  const _OrdersCard({
+    required this.orders,
+    required this.vendors,
+    required this.riders,
+    required this.onUpdate,
+  });
 
   final List<Map<String, dynamic>> orders;
+  final List<Map<String, dynamic>> vendors;
+  final List<Map<String, dynamic>> riders;
+  final _UpdateRecord onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -1066,7 +1188,14 @@ class _OrdersCard extends StatelessWidget {
               ),
             )
           else
-            ...orders.map((order) => _OrderRow(order: order)),
+            ...orders.map(
+              (order) => _OrderRow(
+                order: order,
+                vendors: vendors,
+                riders: riders,
+                onUpdate: onUpdate,
+              ),
+            ),
         ],
       ),
     );
@@ -1074,9 +1203,17 @@ class _OrdersCard extends StatelessWidget {
 }
 
 class _OrderRow extends StatelessWidget {
-  const _OrderRow({required this.order});
+  const _OrderRow({
+    required this.order,
+    required this.vendors,
+    required this.riders,
+    required this.onUpdate,
+  });
 
   final Map<String, dynamic> order;
+  final List<Map<String, dynamic>> vendors;
+  final List<Map<String, dynamic>> riders;
+  final _UpdateRecord onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -1092,6 +1229,28 @@ class _OrderRow extends StatelessWidget {
           final customer = _CustomerDetails(order: order);
           final details = _OrderDetails(order: order);
           final state = _StatusChip(status: status);
+          final assignees = Column(
+            children: [
+              _AssigneePicker(
+                order: order,
+                accounts: vendors,
+                role: 'vendor',
+                nameField: 'businessName',
+                emptyLabel: 'No vendor assigned',
+                onUpdate: onUpdate,
+              ),
+              // Orders have a rider once the laundry has finished them.
+              if (status == 'ready' || status == 'picked_up')
+                _AssigneePicker(
+                  order: order,
+                  accounts: riders,
+                  role: 'rider',
+                  nameField: 'fullName',
+                  emptyLabel: 'Waiting for a rider',
+                  onUpdate: onUpdate,
+                ),
+            ],
+          );
           if (compact) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1101,6 +1260,8 @@ class _OrderRow extends StatelessWidget {
                 details,
                 const SizedBox(height: 14),
                 state,
+                const SizedBox(height: 8),
+                assignees,
               ],
             );
           }
@@ -1108,11 +1269,297 @@ class _OrderRow extends StatelessWidget {
             children: [
               Expanded(flex: 3, child: customer),
               Expanded(flex: 3, child: details),
+              Expanded(flex: 2, child: assignees),
+              const SizedBox(width: 12),
               SizedBox(width: 118, child: state),
             ],
           );
         },
       ),
+    );
+  }
+}
+
+/// Chooses who handles an order: its vendor or its rider.
+class _AssigneePicker extends StatelessWidget {
+  const _AssigneePicker({
+    required this.order,
+    required this.accounts,
+    required this.role,
+    required this.nameField,
+    required this.emptyLabel,
+    required this.onUpdate,
+  });
+
+  final Map<String, dynamic> order;
+  final List<Map<String, dynamic>> accounts;
+
+  /// `vendor` or `rider`, as used in the order's fields and the API paths.
+  final String role;
+  final String nameField;
+
+  /// Shown when nobody is assigned.
+  final String emptyLabel;
+  final _UpdateRecord onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final assigned = order['${role}Id'] as int?;
+    // Keep the assigned account listed even if it has been blocked since.
+    final choices = accounts.where(
+      (account) => account['status'] == 'approved' || account['id'] == assigned,
+    );
+    return DropdownButton<int?>(
+      value: assigned,
+      isExpanded: true,
+      underline: const SizedBox.shrink(),
+      style: const TextStyle(color: _navy, fontSize: 13),
+      items: [
+        DropdownMenuItem(child: Text(emptyLabel)),
+        ...choices.map(
+          (account) => DropdownMenuItem(
+            value: account['id'] as int,
+            child: Text(
+              account[nameField] as String,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+      onChanged: (accountId) {
+        if (accountId == assigned) return;
+        final orderId = Uri.encodeComponent(order['id'] as String);
+        onUpdate('/admin/orders/$orderId/$role', {'${role}Id': accountId});
+      },
+    );
+  }
+}
+
+/// Lists vendor or rider accounts, with buttons to approve or block them.
+class _AccountsCard extends StatelessWidget {
+  const _AccountsCard({
+    required this.title,
+    required this.subtitle,
+    required this.emptyText,
+    required this.accounts,
+    required this.nameField,
+    required this.path,
+    required this.onUpdate,
+    this.header,
+  });
+
+  final String title;
+  final String subtitle;
+  final String emptyText;
+  final List<Map<String, dynamic>> accounts;
+  final String nameField;
+
+  /// The API path of these accounts, such as `/admin/vendors`.
+  final String path;
+  final _UpdateRecord onUpdate;
+  final Widget? header;
+
+  @override
+  Widget build(BuildContext context) {
+    // Accounts waiting for a decision come first.
+    final sorted = [
+      ...accounts.where((account) => account['status'] == 'pending'),
+      ...accounts.where((account) => account['status'] != 'pending'),
+    ];
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SectionLabel(title: title, subtitle: subtitle),
+          const SizedBox(height: 12),
+          ?header,
+          if (sorted.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(emptyText, style: const TextStyle(color: _muted)),
+            )
+          else
+            ...sorted.map(
+              (account) => _AccountRow(
+                account: account,
+                name: account[nameField] as String,
+                path: '$path/${account['id']}/status',
+                onUpdate: onUpdate,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountRow extends StatelessWidget {
+  const _AccountRow({
+    required this.account,
+    required this.name,
+    required this.path,
+    required this.onUpdate,
+  });
+
+  final Map<String, dynamic> account;
+  final String name;
+  final String path;
+  final _UpdateRecord onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = account['status'] as String;
+    final deliveries = account['deliveries'] as int?;
+    void setStatus(String next) => onUpdate(path, {'status': next});
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                style: const TextStyle(
+                  color: _navy,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                '${account['email']} · $status',
+                style: const TextStyle(color: _muted, fontSize: 13),
+              ),
+              if (deliveries != null && deliveries > 0)
+                Text(
+                  '$deliveries deliver${deliveries == 1 ? 'y' : 'ies'} · '
+                  '${_formatNaira(account['earned'] as num)} earned',
+                  style: const TextStyle(color: _muted, fontSize: 13),
+                ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (status != 'blocked')
+                TextButton(
+                  onPressed: () => setStatus('blocked'),
+                  child: Text(status == 'pending' ? 'Decline' : 'Block'),
+                ),
+              if (status != 'approved')
+                FilledButton(
+                  onPressed: () => setStatus('approved'),
+                  child: const Text('Approve'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shows what riders earn per delivery and lets the admin change it.
+class _RiderFee extends StatelessWidget {
+  const _RiderFee({required this.fee, required this.onUpdate});
+
+  final num? fee;
+  final _UpdateRecord onUpdate;
+
+  Future<void> _edit(BuildContext context) async {
+    final value = await showDialog<num>(
+      context: context,
+      builder: (_) => _RiderFeeDialog(fee: fee),
+    );
+    if (value != null) await onUpdate('/admin/settings', {'riderFee': value});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fee = this.fee;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: fee == null ? const Color(0xFFFFF4D8) : _canvas,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              fee == null
+                  ? 'Set the delivery fee so riders can see what they earn.'
+                  : 'Fee for each delivery: ${_formatNaira(fee)}',
+              style: const TextStyle(color: _navy),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _edit(context),
+            child: Text(fee == null ? 'Set fee' : 'Change fee'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RiderFeeDialog extends StatefulWidget {
+  const _RiderFeeDialog({required this.fee});
+
+  final num? fee;
+
+  @override
+  State<_RiderFeeDialog> createState() => _RiderFeeDialogState();
+}
+
+class _RiderFeeDialogState extends State<_RiderFeeDialog> {
+  late final _controller = TextEditingController(
+    text: widget.fee?.toString() ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = num.tryParse(_controller.text.trim().replaceAll(',', ''));
+    if (value == null || value < 0 || value > 1000000) {
+      setState(() => _error = 'Enter an amount from 0 to 1,000,000.');
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Delivery fee'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onSubmitted: (_) => _save(),
+        decoration: InputDecoration(
+          labelText: 'Amount in naira',
+          prefixText: 'NGN ',
+          helperText: 'Applies to deliveries accepted from now on.',
+          errorText: _error,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
     );
   }
 }
@@ -1263,13 +1710,11 @@ class _NavItem extends StatelessWidget {
     required this.icon,
     required this.label,
     this.selected = false,
-    this.badge,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
-  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -1289,23 +1734,6 @@ class _NavItem extends StatelessWidget {
             label,
             style: TextStyle(color: color, fontWeight: FontWeight.w600),
           ),
-          const Spacer(),
-          if (badge != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: selected ? _blue : const Color(0xFF33415A),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                badge!,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
         ],
       ),
     );

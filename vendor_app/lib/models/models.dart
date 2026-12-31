@@ -50,14 +50,14 @@ class AuthResponse {
   });
   
   factory AuthResponse.fromJson(Map<String, dynamic> json) => AuthResponse(
-    accessToken: json['access_token'] ?? '',
-    expiresIn: json['expires_in'] ?? '24h',
+    accessToken: json['accessToken'] ?? '',
+    expiresIn: '${json['expiresIn'] ?? 3600}',
     user: json['user'] != null ? User.fromJson(json['user']) : null,
   );
   
   Map<String, dynamic> toJson() => {
-    'access_token': accessToken,
-    'expires_in': expiresIn,
+    'accessToken': accessToken,
+    'expiresIn': expiresIn,
     'user': user?.toJson(),
   };
 }
@@ -65,9 +65,12 @@ class AuthResponse {
 /// Order model
 class Order {
   final String id;
-  final String customerId;
-  final String? vendorId;
-  final String? riderId;
+  final String customer;
+  final String service;
+  final String address;
+  final String pickupWindow;
+  /// The rider delivering the order, once one has accepted it.
+  final String? rider;
   final String status;
   final double totalAmount;
   final String? notes;
@@ -76,9 +79,11 @@ class Order {
   
   Order({
     required this.id,
-    required this.customerId,
-    this.vendorId,
-    this.riderId,
+    required this.customer,
+    required this.service,
+    required this.address,
+    required this.pickupWindow,
+    this.rider,
     required this.status,
     required this.totalAmount,
     this.notes,
@@ -88,11 +93,13 @@ class Order {
   
   factory Order.fromJson(Map<String, dynamic> json) => Order(
     id: json['id'] ?? '',
-    customerId: json['customerId'] ?? json['customer_id'] ?? '',
-    vendorId: json['vendorId'] ?? json['vendor_id'],
-    riderId: json['riderId'] ?? json['rider_id'],
-    status: json['status'] ?? 'pending',
-    totalAmount: (json['totalAmount'] ?? json['total_amount'] ?? 0).toDouble(),
+    customer: json['customer'] ?? '',
+    service: json['service'] ?? '',
+    address: json['address'] ?? '',
+    pickupWindow: json['pickupWindow'] ?? '',
+    rider: json['rider'],
+    status: json['status'] ?? 'new',
+    totalAmount: (json['total'] ?? 0).toDouble(),
     notes: json['notes'],
     createdAt: json['createdAt'] != null 
       ? DateTime.parse(json['createdAt'].toString())
@@ -104,11 +111,13 @@ class Order {
   
   Map<String, dynamic> toJson() => {
     'id': id,
-    'customerId': customerId,
-    'vendorId': vendorId,
-    'riderId': riderId,
+    'customer': customer,
+    'service': service,
+    'address': address,
+    'pickupWindow': pickupWindow,
+    'rider': rider,
     'status': status,
-    'totalAmount': totalAmount,
+    'total': totalAmount,
     'notes': notes,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt?.toIso8601String(),

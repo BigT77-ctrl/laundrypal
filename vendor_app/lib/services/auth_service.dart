@@ -6,6 +6,10 @@ import 'token_storage.dart';
 
 /// Authentication service with state management
 class AuthService extends ChangeNotifier {
+  AuthService() {
+    ApiClient.onUnauthorized = _handleUnauthorized;
+  }
+
   final ApiClient _apiClient = ApiClient();
   
   User? _currentUser;
@@ -26,19 +30,30 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
   
-  /// Login with email and password (Vendor/Driver)
-  Future<bool> loginWithEmailPassword(String email, String password, String role) async {
+  void _handleUnauthorized() {
+    if (!_isAuthenticated) return;
+    _isAuthenticated = false;
+    _error = 'Your session has ended. Please sign in again.';
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (ApiClient.onUnauthorized == _handleUnauthorized) {
+      ApiClient.onUnauthorized = null;
+    }
+    super.dispose();
+  }
+
+  /// Login with email and password
+  Future<bool> loginWithEmailPassword(String email, String password) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     
     try {
-      final endpoint = role == 'vendor' 
-        ? '${ApiConfig.authEndpoint}/admin/login'
-        : '${ApiConfig.authEndpoint}/driver/login';
-      
       final response = await _apiClient.post<AuthResponse>(
-        endpoint,
+        '${ApiConfig.authEndpoint}/vendor/login',
         data: {'email': email, 'password': password},
         fromJson: (json) => AuthResponse.fromJson(json as Map<String, dynamic>),
       );
@@ -64,101 +79,32 @@ class AuthService extends ChangeNotifier {
     }
   }
   
-  /// Login with OTP (Customer)
-  Future<bool> loginWithOTP(String phoneNumber, String code) async {
+  /// Create a vendor account. It can sign in once an admin approves it.
+  Future<bool> registerVendor(
+    String businessName,
+    String address,
+    String email,
+    String password,
+  ) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     
-    try {
-      final response = await _apiClient.post<AuthResponse>(
-        '${ApiConfig.authEndpoint}/login/verify',
-        data: {'phoneNumber': phoneNumber, 'code': code},
-        fromJson: (json) => AuthResponse.fromJson(json as Map<String, dynamic>),
-      );
-      
-      if (response.success && response.data != null) {
-        await TokenStorage.saveToken(response.data!.accessToken);
-        _isAuthenticated = true;
-        _error = null;
-        _isLoading = false;
-        notifyListeners();
-        return true;
-      } else {
-        _error = response.error ?? 'OTP verification failed';
-        _isLoading = false;
-        notifyListeners();
-        return false;
-      }
-    } catch (e) {
-      _error = 'OTP verification error: ${e.toString()}';
-      _isLoading = false;
-      notifyListeners();
-      return false;
-    }
-  }
-  
-  /// Request OTP
-  Future<bool> requestOTP(String phoneNumber) async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
+    final response = await _apiClient.post<Map>(
+      '${ApiConfig.authEndpoint}/vendor/register',
+      data: {
+        'businessName': businessName,
+        'address': address,
+        'email': email,
+        'password': password,
+      },
+      fromJson: (json) => json as Map,
+    );
     
-    try {
-      final response = await _apiClient.post<Map>(
-        '${ApiConfig.authEndpoint}/otp',
-        data: {'phoneNumber': phoneNumber},
-        fromJson: (json) => json as Map,
-      );
-      
-      _isLoading = false;
-      if (response.success) {
-        _error = null;
-      } else {
-        _error = response.error ?? 'Failed to send OTP';
-      }
-      notifyListeners();
-      return response.success;
-    } catch (e) {
-      _error = 'OTP request error: ${e.toString()}';
-      _isLoading = false;
-      notifyListeners();
-      return false;
-    }
-  }
-  
-  /// Register vendor
-  Future<bool> registerVendor(String email, String password) async {
-    _isLoading = true;
-    _error = null;
+    _isLoading = false;
+    _error = response.success ? null : response.error ?? 'Registration failed';
     notifyListeners();
-    
-    try {
-      final response = await _apiClient.post<AuthResponse>(
-        '${ApiConfig.authEndpoint}/vendor/register',
-        data: {'email': email, 'password': password},
-        fromJson: (json) => AuthResponse.fromJson(json as Map<String, dynamic>),
-      );
-      
-      if (response.success && response.data != null) {
-        await TokenStorage.saveToken(response.data!.accessToken);
-        _isAuthenticated = true;
-        _error = null;
-        _isLoading = false;
-        notifyListeners();
-        return true;
-      } else {
-        _error = response.error ?? 'Registration failed';
-        _isLoading = false;
-        notifyListeners();
-        return false;
-      }
-    } catch (e) {
-      _error = 'Registration error: ${e.toString()}';
-      _isLoading = false;
-      notifyListeners();
-      return false;
-    }
+    return response.success;
   }
   
   /// Logout

@@ -1,12 +1,14 @@
 /// Configuration for the backend API
 class ApiConfig {
-  // Backend URL - change based on environment
-  static const String baseUrl = 'http://localhost:3300'; // Development
-  // static const String baseUrl = 'http://api.yourdomain.com'; // Production
+  // Set with --dart-define=API_URL=... The website build leaves it empty, so the
+  // app calls the address it is served from.
+  static const String baseUrl = String.fromEnvironment(
+    'API_URL',
+    defaultValue: 'http://localhost:8889', // netlify dev --port 8889
+  );
   
   static const String authEndpoint = '/auth';
-  static const String adminEndpoint = '/admin';
-  static const String ordersEndpoint = '/orders';
+  static const String vendorEndpoint = '/vendor';
   
   // Timeout
   static const int connectionTimeout = 30000; // 30 seconds
